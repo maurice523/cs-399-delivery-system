@@ -1,0 +1,35 @@
+from app import repo, services
+from app.services import plan_auto_assignments
+
+
+def driver(id, assigned=0, out=0, max_orders=3):
+    return {"id": id, "assigned_count": assigned, "out_count": out, "max_orders": max_orders}
+
+
+def orders(n):
+    return [{"id": i} for i in range(1, n + 1)]
+
+
+def test_spreads_orders_round_robin():
+    pairs = plan_auto_assignments(orders(5), [driver(1), driver(2)])
+    assert pairs == [(1, 1), (2, 2), (3, 1), (4, 2), (5, 1)]
+
+
+def test_least_loaded_driver_goes_first():
+    pairs = plan_auto_assignments(orders(2), [driver(1, assigned=2), driver(2, assigned=0)])
+    assert pairs == [(1, 2), (2, 2)]
+
+
+def test_skips_drivers_out_on_delivery_or_full():
+    pairs = plan_auto_assignments(orders(3), [driver(1, out=2), driver(2, assigned=3), driver(3, assigned=2)])
+    assert pairs == [(1, 3)]
+
+
+def test_nothing_to_do():
+    assert plan_auto_assignments([], [driver(1)]) == []
+    assert plan_auto_assignments(orders(2), []) == []
+
+
+def test_auto_assign_on_seeded_db_does_nothing_when_all_full(db):
+    assert services.auto_assign(db) == 0
+    assert repo.count_orders_by_status(db) == {"assigned": 12, "pending": 8}

@@ -1,0 +1,289 @@
+"""The HTTP layer: who may call what, what each route returns, and how errors look."""
+
+import pytest
+
+from app import repo, services
+from app.config import settings
+from tests.conftest import TEST_PASSWORD
+from tests.helpers import order_fields
+
+MANAGER_ROUTES = [
+    ("get", "/api/orders"),
+    ("get", "/api/drivers"),
+    ("post", "/api/orders/auto-assign"),
+    ("post", "/api/orders/1/assign"),
+    ("post", "/api/orders/1/unassign"),
+    ("post", "/api/orders/1/requeue"),
+]
+DRIVER_ROUTES = [
+    ("get", "/api/me/orders"),
+    ("post", "/api/me/start-delivery"),
+    ("post", "/api/deliveries/1/result"),
+]
+
+
+@pytest.fixture
+def client(db, make_client):
+    return make_client(db)  # seeded: 12 assigned (3 per driver), 8 pending
+
+
+@pytest.fixture
+def fleet_client(fleet_db, make_client):
+    return make_client(fleet_db)  # four free drivers, no orders
+
+
+def log_in(client, email):
+    response = client.post("/api/auth/login", json={"email": email, "password": TEST_PASSWORD})
+    assert response.status_code == 200
+    return client
+
+
+def call(client, method, path, json=None):
+    return client.request(method.upper(), path, json=json)
+
+
+def intake(client, **overrides):
+    return client.post("/api/intake/orders", json=order_fields(**overrides))
+
+
+# --- Who may call what ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("method,path", MANAGER_ROUTES + DRIVER_ROUTES)
+def test_every_route_needs_a_login(client, method, path):
+    assert call(client, method, path, json={}).status_code == 401
+
+
+@pytest.mark.parametrize("method,path", MANAGER_ROUTES)
+def test_drivers_cannot_use_manager_routes(client, method, path):
+    log_in(client, "driver1@demo.test")
+    assert call(client, method, path, json={"driver_id": 1}).status_code == 403
+
+
+@pytest.mark.parametrize("method,path", DRIVER_ROUTES)
+def test_the_manager_cannot_use_driver_routes(client, method, path):
+    log_in(client, "jamal@demo.test")
+    assert call(client, method, path, json={"success": True}).status_code == 403
+
+
+def test_a_driver_only_sees_their_own_orders(client, db):
+    log_in(client, "driver2@demo.test")
+    board = client.get("/api/me/orders").json()
+    assert board["driver"]["id"] == 2
+    assert len(board["assigned"]) == 3
+    own = {o["id"] for o in repo.driver_orders(db, 2, "assigned")}
+    assert {o["id"] for o in board["assigned"]} == own
+    others = {o["id"] for o in repo.list_orders(db, "assigned")} - own
+    assert not own & others and len(others) == 9
+
+
+def test_a_driver_cannot_report_someone_elses_delivery(client, db):
+    delivery = services.start_delivery(db, 1)[0]
+    log_in(client, "driver2@demo.test")
+    response = client.post(f"/api/deliveries/{delivery['id']}/result", json={"success": True})
+    assert response.status_code == 404
+    assert repo.get_order(db, delivery["order_id"])["status"] == "out-for-delivery"
+
+
+def test_a_driver_cannot_start_someone_elses_delivery(client, db):
+    log_in(client, "driver2@demo.test")
+    client.post("/api/me/start-delivery")
+    assert {o["status"] for o in repo.driver_orders(db, 1, "assigned")} == {"assigned"}
+    assert len(repo.driver_orders(db, 2, "out-for-delivery")) == 3
+
+
+# --- Manager -------------------------------------------------------------------
+
+
+def test_manager_sees_orders_with_their_drivers(client):
+    log_in(client, "jamal@demo.test")
+    orders = client.get("/api/orders").json()
+    assert len(orders) == 20
+    first = orders[0]
+    assert first["status"] == "assigned" and first["driver_name"] and first["driver_id"]
+    assert all(o["driver_id"] is None for o in orders if o["status"] == "pending")
+
+
+def test_manager_can_filter_by_status(client):
+    log_in(client, "jamal@demo.test")
+    assert len(client.get("/api/orders", params={"status": "pending"}).json()) == 8
+    assert client.get("/api/orders", params={"status": "nonsense"}).status_code == 422
+
+
+def test_manager_sees_driver_states(client, db):
+    log_in(client, "jamal@demo.test")
+    assert [d["state"] for d in client.get("/api/drivers").json()] == ["full"] * 4
+    services.start_delivery(db, 1)
+    assert client.get("/api/drivers").json()[0]["state"] == "out"
+    assert "password_hash" not in client.get("/api/drivers").text
+
+
+def test_manager_assigns_unassigns_and_reassigns(fleet_client, fleet_db):
+    order = services.create_order(fleet_db, order_fields())  # lands on driver 1
+    log_in(fleet_client, "jamal@demo.test")
+    moved = fleet_client.post(f"/api/orders/{order['id']}/assign", json={"driver_id": 3}).json()
+    assert moved["driver_id"] == 3 and moved["status"] == "assigned"
+    held = fleet_client.post(f"/api/orders/{order['id']}/unassign").json()
+    assert held["status"] == "pending" and held["driver_id"] is None
+    assert fleet_client.post("/api/orders/auto-assign").json() == {"assigned": 1}
+    assert fleet_client.post(f"/api/orders/{order['id']}/assign", json={"driver_id": 2}).json()["driver_id"] == 2
+
+
+def test_manager_requeues_a_failed_order(client, db):
+    delivery = services.start_delivery(db, 1)[0]
+    services.report_result(db, 1, delivery["id"], success=False, reason="Door locked")
+    log_in(client, "jamal@demo.test")
+    review = client.get("/api/orders", params={"status": "under-review"}).json()
+    assert len(review) == 1
+    assert review[0]["last_failure_reason"] == "Door locked" and review[0]["last_attempt_driver_name"]
+    back = client.post(f"/api/orders/{review[0]['id']}/requeue").json()
+    assert back["status"] == "pending"  # everyone is busy or full, so it waits
+
+
+def test_errors_use_the_right_status_codes(client):
+    log_in(client, "jamal@demo.test")
+    assert client.post("/api/orders/999/assign", json={"driver_id": 1}).status_code == 404
+    assert client.post("/api/orders/999/unassign").status_code == 404
+    pending = client.get("/api/orders", params={"status": "pending"}).json()[0]
+    full = client.post(f"/api/orders/{pending['id']}/assign", json={"driver_id": 1})
+    assert full.status_code == 409 and "3 orders" in full.json()["detail"]
+    assert client.post(f"/api/orders/{pending['id']}/unassign").status_code == 409
+    assert client.post(f"/api/orders/{pending['id']}/assign", json={}).status_code == 422
+
+
+# --- Driver --------------------------------------------------------------------
+
+
+def test_driver_runs_a_full_delivery_through_the_api(client, db):
+    log_in(client, "driver1@demo.test")
+    board = client.post("/api/me/start-delivery").json()
+    assert board["assigned"] == [] and len(board["out_for_delivery"]) == 3
+    assert board["driver"]["state"] == "out"
+    first, second, third = [o["delivery_id"] for o in board["out_for_delivery"]]
+
+    board = client.post(f"/api/deliveries/{first}/result", json={"success": True}).json()
+    assert len(board["out_for_delivery"]) == 2 and board["history"][0]["outcome"] == "success"
+    board = client.post(f"/api/deliveries/{second}/result", json={"success": False, "reason": "No one home"}).json()
+    assert board["history"][0]["failure_reason"] == "No one home"
+    board = client.post(f"/api/deliveries/{third}/result", json={"success": True}).json()
+
+    # The run is over, so the driver is topped back up from the pending orders.
+    assert board["out_for_delivery"] == [] and len(board["assigned"]) == 3
+    assert board["driver"]["state"] == "full"
+    assert len(board["history"]) == 3
+    assert repo.count_orders_by_status(db) == {"assigned": 12, "completed": 2, "under-review": 1, "pending": 5}
+
+
+def test_driver_errors(client):
+    log_in(client, "driver1@demo.test")
+    client.post("/api/me/start-delivery")
+    again = client.post("/api/me/start-delivery")
+    assert again.status_code == 409 and "already out" in again.json()["detail"]
+    assert client.post("/api/deliveries/999/result", json={"success": True}).status_code == 404
+    assert client.post("/api/deliveries/1/result", json={}).status_code == 422
+    too_long = client.post("/api/deliveries/1/result", json={"success": False, "reason": "x" * 501})
+    assert too_long.status_code == 422
+
+
+def test_starting_with_nothing_assigned_is_a_conflict(fleet_client):
+    log_in(fleet_client, "driver1@demo.test")
+    assert fleet_client.post("/api/me/start-delivery").status_code == 409
+
+
+# --- Intake (the store) --------------------------------------------------------
+
+
+def test_store_creates_an_order_without_logging_in(fleet_client, fleet_db):
+    response = intake(fleet_client)
+    assert response.status_code == 201
+    body = response.json()
+    assert body["tracking_number"].startswith("TRK-") and body["status"] == "assigned"
+    assert set(body) == {"id", "tracking_number", "status"}
+    assert repo.get_order(fleet_db, body["id"])["customer_name"] == "Test Customer"
+
+
+def test_store_order_waits_when_every_driver_is_full(client):
+    assert intake(client).json()["status"] == "pending"
+
+
+def test_intake_strips_whitespace(fleet_client, fleet_db):
+    body = intake(fleet_client, customer_name="  Ada Lovelace  ").json()
+    assert repo.get_order(fleet_db, body["id"])["customer_name"] == "Ada Lovelace"
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("customer_name", "A"),
+        ("customer_name", "x" * 101),
+        ("customer_phone", "12345"),
+        ("customer_phone", "call me maybe"),
+        ("customer_phone", "1" * 21),
+        ("address", "Hi"),
+        ("city", ""),
+        ("package_description", "x"),
+        ("weight_kg", 0),
+        ("weight_kg", -2),
+        ("weight_kg", 100.5),
+        ("weight_kg", "heavy"),
+    ],
+)
+def test_intake_rejects_bad_fields(fleet_client, field, value):
+    response = intake(fleet_client, **{field: value})
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"][-1] == field
+
+
+def test_intake_requires_every_field(fleet_client):
+    payload = order_fields()
+    del payload["city"]
+    response = fleet_client.post("/api/intake/orders", json=payload)
+    assert response.status_code == 422 and response.json()["detail"][0]["loc"][-1] == "city"
+
+
+def test_intake_refuses_fields_it_owns(fleet_client, fleet_db):
+    response = intake(fleet_client, status="completed", tracking_number="TRK-HACKED")
+    assert response.status_code == 422
+    assert repo.list_orders(fleet_db) == []
+
+
+def test_intake_key_is_enforced_when_configured(fleet_client, monkeypatch):
+    monkeypatch.setattr(settings, "intake_api_key", "s3cret")
+    assert intake(fleet_client).status_code == 401
+    assert fleet_client.post("/api/intake/orders", json=order_fields(), headers={"x-intake-key": "wrong"}).status_code == 401
+    ok = fleet_client.post("/api/intake/orders", json=order_fields(), headers={"x-intake-key": "s3cret"})
+    assert ok.status_code == 201
+
+
+def test_store_origin_gets_cors_headers_only_when_allowed(fleet_client, monkeypatch):
+    monkeypatch.setattr(settings, "intake_allowed_origins", ["https://store.example.com"])
+    store = {"origin": "https://store.example.com"}
+    preflight = fleet_client.options("/api/intake/orders", headers={**store, "access-control-request-method": "POST"})
+    assert preflight.status_code == 204
+    assert preflight.headers["access-control-allow-origin"] == "https://store.example.com"
+    assert "x-intake-key" in preflight.headers["access-control-allow-headers"]
+    posted = fleet_client.post("/api/intake/orders", json=order_fields(), headers=store)
+    assert posted.headers["access-control-allow-origin"] == "https://store.example.com"
+
+    stranger = {"origin": "https://evil.example.com"}
+    assert fleet_client.options("/api/intake/orders", headers=stranger).status_code == 403
+    assert "access-control-allow-origin" not in fleet_client.post("/api/intake/orders", json=order_fields(), headers=stranger).headers
+
+
+def test_other_routes_never_get_cors_headers(fleet_client, monkeypatch):
+    monkeypatch.setattr(settings, "intake_allowed_origins", ["https://store.example.com"])
+    response = fleet_client.get("/api/health", headers={"origin": "https://store.example.com"})
+    assert "access-control-allow-origin" not in response.headers
+
+
+def test_database_refusals_show_a_generic_message(client, db, monkeypatch):
+    # A stale read slips past the Python checks and is stopped by the database.
+    log_in(client, "jamal@demo.test")
+    pending = repo.pending_orders(db)[0]
+    stale = dict(pending)
+    services.unassign_order(db, repo.list_orders(db, "assigned")[0]["id"])  # makes room on driver 1
+    services.assign_order(db, pending["id"], 1)
+    monkeypatch.setattr(repo, "get_order", lambda database, order_id: stale)
+    response = client.post(f"/api/orders/{pending['id']}/assign", json={"driver_id": 1})
+    assert response.status_code == 409
+    assert "constraint" not in response.text.lower() and "trigger" not in response.text.lower()

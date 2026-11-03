@@ -29,6 +29,48 @@ def list_orders(db: Database, status: str | None = None) -> list[dict]:
     return db.all("SELECT * FROM orders WHERE status = ? ORDER BY created_at, id", (status,))
 
 
+def list_orders_detailed(db: Database, status: str | None = None) -> list[dict]:
+    """Orders for the manager: the driver holding each one, and the last delivery attempt."""
+    sql = (
+        "SELECT o.*,"
+        " ad.id AS driver_id, ad.name AS driver_name,"
+        " ld.finished_at AS last_attempt_at, ld.outcome AS last_outcome,"
+        " ld.failure_reason AS last_failure_reason,"
+        " ldr.id AS last_attempt_driver_id, ldr.name AS last_attempt_driver_name"
+        " FROM orders o"
+        " LEFT JOIN assigned_orders a ON a.order_id = o.id AND a.is_active = 1"
+        " LEFT JOIN drivers ad ON ad.id = a.driver_id"
+        " LEFT JOIN deliveries ld ON ld.id = (SELECT MAX(id) FROM deliveries WHERE order_id = o.id)"
+        " LEFT JOIN drivers ldr ON ldr.id = ld.driver_id"
+    )
+    if status is None:
+        return db.all(sql + " ORDER BY o.created_at, o.id")
+    return db.all(sql + " WHERE o.status = ? ORDER BY o.created_at, o.id", (status,))
+
+
+def driver_orders(db: Database, driver_id: int, status: str) -> list[dict]:
+    """A driver's own orders in one status; out-for-delivery ones carry their delivery id."""
+    return db.all(
+        "SELECT o.*, dl.id AS delivery_id, dl.started_at"
+        " FROM assigned_orders a JOIN orders o ON o.id = a.order_id"
+        " LEFT JOIN deliveries dl ON dl.assigned_order_id = a.id AND dl.finished_at IS NULL"
+        " WHERE a.driver_id = ? AND a.is_active = 1 AND o.status = ?"
+        " ORDER BY a.assigned_at, a.id",
+        (driver_id, status),
+    )
+
+
+def driver_history(db: Database, driver_id: int, limit: int = 10) -> list[dict]:
+    return db.all(
+        "SELECT dl.id AS delivery_id, dl.outcome, dl.failure_reason, dl.finished_at,"
+        " o.id, o.tracking_number, o.customer_name, o.address, o.city, o.package_description"
+        " FROM deliveries dl JOIN orders o ON o.id = dl.order_id"
+        " WHERE dl.driver_id = ? AND dl.finished_at IS NOT NULL"
+        " ORDER BY dl.finished_at DESC, dl.id DESC LIMIT ?",
+        (driver_id, limit),
+    )
+
+
 def count_orders_by_status(db: Database) -> dict[str, int]:
     rows = db.all("SELECT status, COUNT(*) AS n FROM orders GROUP BY status")
     return {row["status"]: row["n"] for row in rows}

@@ -18,7 +18,15 @@ MIGRATIONS_DIR = Path(__file__).resolve().parent.parent / "migrations"
 
 
 class ConflictError(Exception):
-    """A write broke a database rule (constraint or trigger). Nothing was saved."""
+    """The action can't happen in the current state. Nothing was saved."""
+
+
+class DatabaseConflict(ConflictError):
+    """A database rule (constraint, trigger or guard) refused the write.
+
+    Usually means the data changed after we read it. The message is SQLite's own
+    wording, so the API shows a generic one instead.
+    """
 
 
 @dataclass(frozen=True)
@@ -77,7 +85,7 @@ class Database:
                 return results
             except sqlite3.IntegrityError as exc:
                 conn.execute("ROLLBACK")
-                raise ConflictError(str(exc)) from exc
+                raise DatabaseConflict(str(exc)) from exc
             except BaseException:
                 if conn.in_transaction:
                     conn.execute("ROLLBACK")

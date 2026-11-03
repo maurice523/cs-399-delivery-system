@@ -1,6 +1,6 @@
 # Package Tracking MVP — Plan
 
-Status: **draft for review** · Last updated: 2026-11-02
+Status: **MVP built** (steps 0 to 8 done; run steps are in [README.md](README.md)) · Last updated: 2026-11-03
 
 ## Goal
 
@@ -122,7 +122,8 @@ The schema lives in `backend/migrations/0001_init.sql`, which is applied locally
 - **Under review** table, which starts empty:
   - shows the driver, attempt time and failure reason
   - a "Return to pending" button on each row
-- **Assigned** table, so Jamal can override: reassign an order to another driver, or unassign it.
+- **Assigned** table, so Jamal can override: move an order to another driver, or unassign it.
+- **Out for delivery** table (read-only), so Jamal can watch what's on the road.
 
 ## 3. Driver view (`/driver`)
 
@@ -130,7 +131,7 @@ A logged-in driver only ever sees their own data.
 
 - **Assigned (n/3)** list, with a **Start delivery** button that moves all of these orders to out-for-delivery.
 - **Out for delivery** list, with **Delivered** and **Failed** buttons on each order. Failed asks for an optional reason.
-- **Recent history:** today's completed and failed orders.
+- **Recent deliveries:** the last 10 reported, with a Delivered / Not delivered tag.
 
 ## 4. Order input: fake store website (`storefront/`)
 

@@ -23,3 +23,6 @@ dist/
 .DS_Store
 .vscode/
 .idea/
+
+# Local dev-server config (holds absolute paths)
+.claude/launch.json

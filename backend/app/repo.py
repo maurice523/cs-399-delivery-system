@@ -54,6 +54,40 @@ def find_user_by_email(db: Database, email: str) -> dict | None:
     )
 
 
+def get_order(db: Database, order_id: int) -> dict | None:
+    return db.first("SELECT * FROM orders WHERE id = ?", (order_id,))
+
+
+def get_driver_with_load(db: Database, driver_id: int) -> dict | None:
+    return db.first(f"SELECT {DRIVER_COLUMNS} FROM drivers d WHERE d.id = ?", (driver_id,))
+
+
+def active_assignment(db: Database, order_id: int) -> dict | None:
+    return db.first("SELECT * FROM assigned_orders WHERE order_id = ? AND is_active = 1", (order_id,))
+
+
+def driver_assigned_orders(db: Database, driver_id: int) -> list[dict]:
+    """A driver's orders still waiting to start, in the order they were given."""
+    return db.all(
+        "SELECT o.id AS order_id, a.id AS assigned_order_id"
+        " FROM assigned_orders a JOIN orders o ON o.id = a.order_id"
+        " WHERE a.driver_id = ? AND a.is_active = 1 AND o.status = 'assigned'"
+        " ORDER BY a.assigned_at, a.id",
+        (driver_id,),
+    )
+
+
+def get_delivery(db: Database, delivery_id: int) -> dict | None:
+    return db.first("SELECT * FROM deliveries WHERE id = ?", (delivery_id,))
+
+
+def open_deliveries(db: Database, driver_id: int) -> list[dict]:
+    return db.all(
+        "SELECT * FROM deliveries WHERE driver_id = ? AND finished_at IS NULL ORDER BY id",
+        (driver_id,),
+    )
+
+
 # --- Writes ------------------------------------------------------------------
 
 
@@ -119,6 +153,86 @@ def auto_assign(order_id: int, driver_id: int, now: str) -> list[Stmt]:
             (now, order_id),
         ),
     ]
+
+
+# Guards: put these first in a batch. If the condition is false when the batch
+# runs, the whole batch rolls back and raises ConflictError.
+
+
+def require(condition_sql: str, params: tuple = ()) -> Stmt:
+    return Stmt(f"INSERT INTO guard (ok) SELECT 0 WHERE NOT ({condition_sql})", params)
+
+
+def require_order_status(order_id: int, status: str) -> Stmt:
+    return require("EXISTS (SELECT 1 FROM orders WHERE id = ? AND status = ?)", (order_id, status))
+
+
+def require_assigned_to(order_id: int, driver_id: int) -> Stmt:
+    return require(
+        "EXISTS (SELECT 1 FROM assigned_orders WHERE order_id = ? AND driver_id = ? AND is_active = 1)",
+        (order_id, driver_id),
+    )
+
+
+def require_driver_free(driver_id: int) -> Stmt:
+    return require(
+        f"EXISTS (SELECT 1 FROM (SELECT {DRIVER_COLUMNS} FROM drivers d WHERE d.id = ?)"
+        " WHERE out_count = 0 AND assigned_count < max_orders)",
+        (driver_id,),
+    )
+
+
+def require_driver_not_out(driver_id: int) -> Stmt:
+    return require(
+        "NOT EXISTS (SELECT 1 FROM assigned_orders a JOIN orders o ON o.id = a.order_id"
+        " WHERE a.driver_id = ? AND a.is_active = 1 AND o.status = 'out-for-delivery')",
+        (driver_id,),
+    )
+
+
+def require_open_delivery(delivery_id: int) -> Stmt:
+    return require(
+        "EXISTS (SELECT 1 FROM deliveries WHERE id = ? AND finished_at IS NULL)", (delivery_id,)
+    )
+
+
+def set_order_status(order_id: int, status: str, now: str) -> Stmt:
+    """The database triggers decide whether this move is allowed."""
+    return Stmt("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?", (status, now, order_id))
+
+
+def touch_order(order_id: int, now: str) -> Stmt:
+    return Stmt("UPDATE orders SET updated_at = ? WHERE id = ?", (now, order_id))
+
+
+def add_assignment(order_id: int, driver_id: int, assigned_by: str, now: str) -> Stmt:
+    return Stmt(
+        "INSERT INTO assigned_orders (order_id, driver_id, assigned_at, assigned_by, is_active)"
+        " VALUES (?, ?, ?, ?, 1)",
+        (order_id, driver_id, now, assigned_by),
+    )
+
+
+def end_assignment(order_id: int) -> Stmt:
+    return Stmt("UPDATE assigned_orders SET is_active = 0 WHERE order_id = ? AND is_active = 1", (order_id,))
+
+
+def end_assignment_by_id(assigned_order_id: int) -> Stmt:
+    return Stmt("UPDATE assigned_orders SET is_active = 0 WHERE id = ?", (assigned_order_id,))
+
+
+def start_delivery(assigned_order_id: int, order_id: int, driver_id: int, now: str) -> Stmt:
+    return Stmt(
+        "INSERT INTO deliveries (assigned_order_id, order_id, driver_id, started_at) VALUES (?, ?, ?, ?)",
+        (assigned_order_id, order_id, driver_id, now),
+    )
+
+
+def finish_delivery(delivery_id: int, outcome: str, failure_reason: str | None, now: str) -> Stmt:
+    return Stmt(
+        "UPDATE deliveries SET finished_at = ?, outcome = ?, failure_reason = ? WHERE id = ?",
+        (now, outcome, failure_reason, delivery_id),
+    )
 
 
 def delete_everything() -> list[Stmt]:

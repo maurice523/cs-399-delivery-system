@@ -61,9 +61,11 @@ All status changes go through one module (`services.py`). Any other move is refu
 
 1. **When it runs:**
    - a new order is created
-   - a driver finishes a delivery run (all of their out-for-delivery orders are reported)
-   - the manager unassigns or returns an order to pending
+   - a driver reports a delivery (it only assigns to drivers who are free, so nothing changes until their whole run is reported)
+   - the manager reassigns an order (the driver it left now has room)
+   - the manager returns an under-review order to pending
    - the manager clicks "Auto-assign"
+   - **not** when the manager unassigns an order: otherwise it would go straight back to the same driver. An unassigned order is a manager's hold. It stays pending until Jamal assigns it, clicks "Auto-assign", or a later event above picks it up as the oldest pending order.
 2. **Which orders go first:** the oldest pending order.
 3. **Which driver gets it:** among free drivers, the one with the fewest assigned orders; ties go to the lowest driver id.
 4. **Repeat** until there are no pending orders or no free drivers.
@@ -78,7 +80,9 @@ Every action works in three steps:
 2. **Decide** the changes in Python.
 3. **Write** all of the changes as one batch of SQL statements, applied together or not at all.
 
-Status updates are conditional, for example `UPDATE orders SET status='assigned' WHERE id=? AND status='pending'`. If two people click at the same moment, the second click changes nothing and gets a 409 error, instead of the order being assigned twice. D1 doesn't support long-running transactions, only batches, so following this pattern now means the logic won't need changing later.
+Each batch starts with **guards**: statements that check what we read is still true (the order still has that status, the driver is still free). They write into a table that must stay empty (`guard`, migration `0002_guard.sql`) and fail its CHECK when the condition is false, which rolls the whole batch back. The database triggers from step 1 are a second safety net. If two people click at the same moment, the second click gets a 409 error instead of the order being assigned twice. D1 doesn't support long-running transactions, only batches, so following this pattern now means the logic won't need changing later.
+
+**Manager overrides** follow the same free-driver rule as auto-assign: Jamal can assign or reassign to a driver who is not out on a delivery and has fewer than 3 orders. He can't move an order that is already out for delivery.
 
 ## 1. Database
 

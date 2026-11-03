@@ -12,6 +12,11 @@ from app.db import ConflictError, Database, now_iso
 
 TRACKING_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L
 AUTO_ASSIGN_ATTEMPTS = 3
+TRACKING_ATTEMPTS = 5
+
+
+class NotFoundError(Exception):
+    """The order, driver or delivery doesn't exist (or isn't the caller's)."""
 
 
 def new_tracking_number(rng=secrets.SystemRandom()) -> str:
@@ -56,3 +61,151 @@ def auto_assign(db: Database) -> int:
         except ConflictError:
             continue  # someone changed orders or drivers since we read them; plan again
     raise ConflictError("auto-assign kept colliding with other changes; try again")
+
+
+# --- Lifecycle actions ---------------------------------------------------------
+#
+# Each one reads, checks the rules in Python for a friendly error message, then
+# writes one batch that starts with guards. If the data changed between our read
+# and our write, a guard (or a database trigger) rolls everything back and the
+# caller gets ConflictError. Errors: NotFoundError -> 404, ConflictError -> 409.
+
+
+def _order(db: Database, order_id: int) -> dict:
+    order = repo.get_order(db, order_id)
+    if order is None:
+        raise NotFoundError(f"order {order_id} not found")
+    return order
+
+
+def _driver(db: Database, driver_id: int) -> dict:
+    driver = repo.get_driver_with_load(db, driver_id)
+    if driver is None:
+        raise NotFoundError(f"driver {driver_id} not found")
+    return driver
+
+
+def create_order(db: Database, fields: dict) -> dict:
+    """Store a new pending order (the store's intake), then auto-assign.
+
+    `fields` holds the six customer fields; tracking number and status are ours.
+    """
+    for _ in range(TRACKING_ATTEMPTS):
+        order = {**fields, "tracking_number": new_tracking_number()}
+        try:
+            result = db.batch([repo.insert_order(order, now_iso())])[0]
+            break
+        except ConflictError as exc:
+            if "orders.tracking_number" not in str(exc):
+                raise
+    else:
+        raise ConflictError("could not create a unique tracking number; try again")
+    auto_assign(db)
+    return repo.get_order(db, result.last_row_id)
+
+
+def assign_order(db: Database, order_id: int, driver_id: int) -> dict:
+    """Manager: give a pending order to a driver, or move an assigned order to another one."""
+    order = _order(db, order_id)
+    driver = _driver(db, driver_id)
+    if order["status"] not in ("pending", "assigned"):
+        raise ConflictError(f"order is {order['status']}; only pending or assigned orders can be assigned")
+    current = repo.active_assignment(db, order_id) if order["status"] == "assigned" else None
+    if current and current["driver_id"] == driver_id:
+        raise ConflictError("order is already assigned to that driver")
+    if driver["out_count"] > 0:
+        raise ConflictError("driver is out on a delivery")
+    if driver["assigned_count"] >= driver["max_orders"]:
+        raise ConflictError(f"driver already has {driver['max_orders']} orders")
+
+    now = now_iso()
+    stmts = [repo.require_order_status(order_id, order["status"]), repo.require_driver_free(driver_id)]
+    if current:
+        stmts += [repo.require_assigned_to(order_id, current["driver_id"]), repo.end_assignment(order_id)]
+    stmts.append(repo.add_assignment(order_id, driver_id, "manager", now))
+    stmts.append(repo.touch_order(order_id, now) if current else repo.set_order_status(order_id, "assigned", now))
+    db.batch(stmts)
+
+    if current:
+        auto_assign(db)  # the previous driver has a free slot now
+    return repo.get_order(db, order_id)
+
+
+def unassign_order(db: Database, order_id: int) -> dict:
+    """Manager: take an assigned order back to pending.
+
+    This does not run auto-assign: the manager is holding the order. It stays
+    pending until Jamal assigns it, presses "Auto-assign", or a later event
+    (new order, driver finishing a run) picks it up as the oldest pending order.
+    """
+    order = _order(db, order_id)
+    if order["status"] != "assigned":
+        raise ConflictError(f"order is {order['status']}; only assigned orders can be unassigned")
+    now = now_iso()
+    db.batch(
+        [
+            repo.require_order_status(order_id, "assigned"),
+            repo.end_assignment(order_id),
+            repo.set_order_status(order_id, "pending", now),
+        ]
+    )
+    return repo.get_order(db, order_id)
+
+
+def requeue_order(db: Database, order_id: int) -> dict:
+    """Manager: send an under-review order back to pending, then auto-assign."""
+    order = _order(db, order_id)
+    if order["status"] != "under-review":
+        raise ConflictError(f"order is {order['status']}; only under-review orders can be returned to pending")
+    db.batch(
+        [
+            repo.require_order_status(order_id, "under-review"),
+            repo.set_order_status(order_id, "pending", now_iso()),
+        ]
+    )
+    auto_assign(db)
+    return repo.get_order(db, order_id)
+
+
+def start_delivery(db: Database, driver_id: int) -> list[dict]:
+    """Driver: take every assigned order out for delivery. Returns the open deliveries."""
+    driver = _driver(db, driver_id)
+    if driver["out_count"] > 0:
+        raise ConflictError("driver is already out on a delivery")
+    waiting = repo.driver_assigned_orders(db, driver_id)
+    if not waiting:
+        raise ConflictError("driver has no assigned orders to deliver")
+
+    now = now_iso()
+    stmts = [repo.require_driver_not_out(driver_id)]
+    for row in waiting:
+        stmts.append(repo.start_delivery(row["assigned_order_id"], row["order_id"], driver_id, now))
+        stmts.append(repo.set_order_status(row["order_id"], "out-for-delivery", now))
+    db.batch(stmts)
+    return repo.open_deliveries(db, driver_id)
+
+
+def report_result(db: Database, driver_id: int, delivery_id: int, success: bool, reason: str | None = None) -> dict:
+    """Driver: report one delivery. Success completes the order; failure sends it to review.
+
+    Once the driver has reported everything they have out, they are free again,
+    so auto-assign runs and tops them back up.
+    """
+    delivery = repo.get_delivery(db, delivery_id)
+    if delivery is None or delivery["driver_id"] != driver_id:
+        raise NotFoundError(f"delivery {delivery_id} not found")  # same answer for someone else's delivery
+    if delivery["finished_at"] is not None:
+        raise ConflictError("this delivery was already reported")
+
+    now = now_iso()
+    reason = (reason or "").strip() or None
+    db.batch(
+        [
+            repo.require_open_delivery(delivery_id),
+            repo.finish_delivery(delivery_id, "success" if success else "failed", None if success else reason, now),
+            repo.end_assignment_by_id(delivery["assigned_order_id"]),
+            repo.set_order_status(delivery["order_id"], "completed" if success else "under-review", now),
+        ]
+    )
+    auto_assign(db)
+    return repo.get_order(db, delivery["order_id"])

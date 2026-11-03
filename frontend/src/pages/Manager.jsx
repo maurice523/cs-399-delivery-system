@@ -1,0 +1,256 @@
+import { useState } from 'react'
+import { api } from '../api.js'
+import { useAuth } from '../auth.jsx'
+import TopBar from '../components/TopBar.jsx'
+import { Banner, Empty, Pips, STATUSES, STATUS_LABELS, StatusTag, formatWhen } from '../components/ui.jsx'
+import { usePolling } from '../usePolling.js'
+
+function driverStateText(driver) {
+  if (driver.state === 'out') return `Out with ${driver.out_count}`
+  if (driver.state === 'full') return `Full, ${driver.assigned_count} of ${driver.max_orders}`
+  return `Free, ${driver.assigned_count} of ${driver.max_orders}`
+}
+
+function Row({ order, note, children }) {
+  return (
+    <li className="row" data-status={order.status}>
+      <div className="row-id">
+        <strong className="tracking">{order.tracking_number}</strong>
+        <span className="muted">{formatWhen(order.created_at)}</span>
+      </div>
+      <div className="row-where">
+        <span>{order.customer_name}</span>
+        <span className="muted">
+          {order.address}, {order.city}
+        </span>
+      </div>
+      <div className="row-what">
+        <span>{order.package_description}</span>
+        <span className="muted">{order.weight_kg} kg</span>
+      </div>
+      <div className="row-actions">{children}</div>
+      {note && <p className="row-note">{note}</p>}
+    </li>
+  )
+}
+
+// Pick one of the drivers who can take an order right now, then confirm.
+function AssignControl({ order, drivers, current, label, busy, onAssign }) {
+  const open = drivers.filter((d) => d.state === 'free' && d.id !== current)
+  const [pick, setPick] = useState('')
+  const chosen = open.some((d) => String(d.id) === pick) ? pick : open[0] ? String(open[0].id) : ''
+  const selectId = `driver-for-${order.id}`
+  return (
+    <>
+      <label className="sr-only" htmlFor={selectId}>
+        Driver for {order.tracking_number}
+      </label>
+      <select id={selectId} value={chosen} disabled={!open.length} onChange={(e) => setPick(e.target.value)}>
+        {open.length ? (
+          open.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.name} ({d.assigned_count} of {d.max_orders})
+            </option>
+          ))
+        ) : (
+          <option>No free drivers</option>
+        )}
+      </select>
+      <button className="btn btn-primary" disabled={!chosen || busy} onClick={() => onAssign(Number(chosen))}>
+        {label}
+      </button>
+    </>
+  )
+}
+
+function Section({ title, count, action, children }) {
+  return (
+    <section className="section">
+      <div className="section-head">
+        <h2>
+          {title} <span className="count">{count}</span>
+        </h2>
+        {action}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+export default function Manager() {
+  const { expire } = useAuth()
+  const { data, error, refresh } = usePolling(() => Promise.all([api('/api/orders'), api('/api/drivers')]))
+  const [notice, setNotice] = useState(null)
+  const [busy, setBusy] = useState(false)
+
+  async function act(request, successText) {
+    setBusy(true)
+    setNotice(null)
+    try {
+      const result = await request()
+      if (successText) setNotice({ kind: 'ok', text: successText(result) })
+    } catch (e) {
+      if (e.status === 401) expire()
+      else setNotice({ kind: 'error', text: e.message })
+    } finally {
+      setBusy(false)
+      refresh()
+    }
+  }
+
+  const post = (path, body) => () => api(path, { method: 'POST', body })
+
+  if (!data) {
+    return (
+      <>
+        <TopBar />
+        <main className="page">{error ? <Banner>{error}</Banner> : <p className="page-note">Loading…</p>}</main>
+      </>
+    )
+  }
+
+  const [orders, drivers] = data
+  const byStatus = (status) => orders.filter((o) => o.status === status)
+  const pending = byStatus('pending')
+  const review = byStatus('under-review')
+  const assigned = byStatus('assigned')
+  const out = byStatus('out-for-delivery')
+
+  return (
+    <>
+      <TopBar />
+      <main className="page">
+        {error && <Banner>{error} Showing the last data we got.</Banner>}
+        {notice && <Banner kind={notice.kind}>{notice.text}</Banner>}
+
+        <h1 className="sr-only">Manager dashboard</h1>
+        <ul className="summary" aria-label="Orders by status">
+          {STATUSES.map((status) => (
+            <li key={status}>
+              <StatusTag status={status}>
+                {STATUS_LABELS[status]} <strong>{byStatus(status).length}</strong>
+              </StatusTag>
+            </li>
+          ))}
+        </ul>
+
+        <ul className="drivers" aria-label="Drivers">
+          {drivers.map((d) => (
+            <li key={d.id} className="driver" data-state={d.state}>
+              <strong>{d.name}</strong>
+              <span className="muted">{d.vehicle}</span>
+              <Pips max={d.max_orders} assigned={d.assigned_count} out={d.out_count} />
+              <span>{driverStateText(d)}</span>
+            </li>
+          ))}
+        </ul>
+
+        <Section
+          title="Pending"
+          count={pending.length}
+          action={
+            <button
+              className="btn btn-quiet"
+              disabled={busy || !pending.length}
+              onClick={() =>
+                act(post('/api/orders/auto-assign'), (r) =>
+                  r.assigned ? `Assigned ${r.assigned} ${r.assigned === 1 ? 'order' : 'orders'}.` : 'No free drivers right now.',
+                )
+              }
+            >
+              Auto-assign now
+            </button>
+          }
+        >
+          {pending.length ? (
+            <ul className="rows">
+              {pending.map((o) => (
+                <Row key={o.id} order={o}>
+                  <AssignControl
+                    order={o}
+                    drivers={drivers}
+                    label="Assign"
+                    busy={busy}
+                    onAssign={(driverId) =>
+                      act(post(`/api/orders/${o.id}/assign`, { driver_id: driverId }), () => `Assigned ${o.tracking_number}.`)
+                    }
+                  />
+                </Row>
+              ))}
+            </ul>
+          ) : (
+            <Empty>No pending orders. Orders wait here when every driver is full or out on a delivery.</Empty>
+          )}
+        </Section>
+
+        <Section title="Under review" count={review.length}>
+          {review.length ? (
+            <ul className="rows">
+              {review.map((o) => (
+                <Row
+                  key={o.id}
+                  order={o}
+                  note={`Not delivered by ${o.last_attempt_driver_name} at ${formatWhen(o.last_attempt_at)}. ${
+                    o.last_failure_reason ? `Reason: ${o.last_failure_reason}` : 'No reason given.'
+                  }`}
+                >
+                  <button
+                    className="btn btn-primary"
+                    disabled={busy}
+                    onClick={() => act(post(`/api/orders/${o.id}/requeue`), () => `${o.tracking_number} is back in the queue.`)}
+                  >
+                    Return to pending
+                  </button>
+                </Row>
+              ))}
+            </ul>
+          ) : (
+            <Empty>Nothing under review. Deliveries that drivers mark as not delivered show up here.</Empty>
+          )}
+        </Section>
+
+        <Section title="Assigned" count={assigned.length}>
+          {assigned.length ? (
+            <ul className="rows">
+              {assigned.map((o) => (
+                <Row key={o.id} order={o} note={`With ${o.driver_name}`}>
+                  <AssignControl
+                    order={o}
+                    drivers={drivers}
+                    current={o.driver_id}
+                    label="Move"
+                    busy={busy}
+                    onAssign={(driverId) =>
+                      act(post(`/api/orders/${o.id}/assign`, { driver_id: driverId }), () => `Moved ${o.tracking_number}.`)
+                    }
+                  />
+                  <button
+                    className="btn btn-quiet"
+                    disabled={busy}
+                    onClick={() => act(post(`/api/orders/${o.id}/unassign`), () => `${o.tracking_number} is back in pending.`)}
+                  >
+                    Unassign
+                  </button>
+                </Row>
+              ))}
+            </ul>
+          ) : (
+            <Empty>No assigned orders waiting for a driver to start.</Empty>
+          )}
+        </Section>
+
+        <Section title="Out for delivery" count={out.length}>
+          {out.length ? (
+            <ul className="rows">
+              {out.map((o) => (
+                <Row key={o.id} order={o} note={`On the road with ${o.driver_name}`} />
+              ))}
+            </ul>
+          ) : (
+            <Empty>No deliveries on the road.</Empty>
+          )}
+        </Section>
+      </main>
+    </>
+  )
+}

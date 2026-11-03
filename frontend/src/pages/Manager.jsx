@@ -35,26 +35,23 @@ function Row({ order, note, children }) {
 }
 
 // Pick one of the drivers who can take an order right now, then confirm.
-function AssignControl({ order, drivers, current, label, busy, onAssign }) {
+function AssignControl({ order, drivers, current, label, emptyText, busy, onAssign }) {
   const open = drivers.filter((d) => d.state === 'free' && d.id !== current)
   const [pick, setPick] = useState('')
   const chosen = open.some((d) => String(d.id) === pick) ? pick : open[0] ? String(open[0].id) : ''
   const selectId = `driver-for-${order.id}`
+  if (!open.length) return <span className="muted">{emptyText}</span>
   return (
     <>
       <label className="sr-only" htmlFor={selectId}>
         Driver for {order.tracking_number}
       </label>
-      <select id={selectId} value={chosen} disabled={!open.length} onChange={(e) => setPick(e.target.value)}>
-        {open.length ? (
-          open.map((d) => (
-            <option key={d.id} value={d.id}>
-              {d.name} ({d.assigned_count} of {d.max_orders})
-            </option>
-          ))
-        ) : (
-          <option>No free drivers</option>
-        )}
+      <select id={selectId} value={chosen} onChange={(e) => setPick(e.target.value)}>
+        {open.map((d) => (
+          <option key={d.id} value={d.id}>
+            {d.name} ({d.assigned_count} of {d.max_orders})
+          </option>
+        ))}
       </select>
       <button className="btn btn-primary" disabled={!chosen || busy} onClick={() => onAssign(Number(chosen))}>
         {label}
@@ -170,6 +167,7 @@ export default function Manager() {
                     order={o}
                     drivers={drivers}
                     label="Assign"
+                    emptyText="No free drivers"
                     busy={busy}
                     onAssign={(driverId) =>
                       act(post(`/api/orders/${o.id}/assign`, { driver_id: driverId }), () => `Assigned ${o.tracking_number}.`)
@@ -219,6 +217,7 @@ export default function Manager() {
                     drivers={drivers}
                     current={o.driver_id}
                     label="Move"
+                    emptyText="No other driver is free"
                     busy={busy}
                     onAssign={(driverId) =>
                       act(post(`/api/orders/${o.id}/assign`, { driver_id: driverId }), () => `Moved ${o.tracking_number}.`)

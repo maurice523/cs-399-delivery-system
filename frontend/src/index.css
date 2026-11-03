@@ -67,8 +67,9 @@ a { color: var(--assigned); }
   display: flex; align-items: center; gap: 1rem;
 }
 .brand { font-stretch: 80%; font-weight: 800; font-size: 1.3rem; margin-right: auto; }
-.topbar-user { font-size: 0.95rem; }
+.topbar-user { font-size: 0.95rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar-role { opacity: 0.7; }
+@media (max-width: 30rem) { .topbar-role { display: none; } }
 
 /* --- Page --- */
 .page { max-width: 72rem; margin: 0 auto; padding: 1.25rem 1rem 4rem; }
@@ -97,7 +98,7 @@ a { color: var(--assigned); }
 .btn-quiet:hover:not(:disabled) { background: var(--paper); }
 .btn-success { background: var(--completed); color: #fff; }
 .btn-danger { border-color: var(--under-review); color: var(--under-review); background: var(--surface); }
-.btn-onink { border-color: #fff; color: #fff; min-height: 2.25rem; }
+.btn-onink { border-color: #fff; color: #fff; min-height: 2.25rem; white-space: nowrap; }
 .btn-big { min-height: 3.25rem; font-size: 1.05rem; }
 .btn-wide { width: 100%; }
 

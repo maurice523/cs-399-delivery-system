@@ -165,10 +165,8 @@ export default function Driver() {
                 <li key={h.delivery_id} data-status={h.outcome === 'success' ? 'completed' : 'under-review'}>
                   <div>
                     <strong className="tracking">{h.tracking_number}</strong>
-                    <span className="muted">
-                      {' '}
-                      {h.customer_name}, {formatWhen(h.finished_at)}
-                    </span>
+                    <p>{h.customer_name}</p>
+                    <p className="muted">{formatWhen(h.finished_at)}</p>
                     {h.failure_reason && <p className="muted">Reason: {h.failure_reason}</p>}
                   </div>
                   <StatusTag status={h.outcome === 'success' ? 'completed' : 'under-review'}>

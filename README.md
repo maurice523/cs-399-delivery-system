@@ -41,7 +41,7 @@ Open http://localhost:5173. The login page has one-tap buttons for these account
 ## Try it
 
 1. Sign in as Jamal. Pending shows 8 orders, because every driver already holds 3.
-2. In another browser window, sign in as a driver and press **Start delivery**, then mark each order **Delivered** or **Not delivered**.
+2. In a private window (a browser keeps one login per address, so a normal window would sign Jamal out), sign in as a driver and press **Start delivery**, then mark each order **Delivered** or **Not delivered**.
 3. When the driver reports the last order of the run, they are topped up with pending orders automatically.
 4. A not-delivered order appears in Jamal's **Under review** list. **Return to pending** puts it back in the queue.
 5. Open http://localhost:5174, press **Fill with sample data**, then **Place order**. The order shows up in the manager's view within a few seconds.

@@ -42,6 +42,18 @@ def manager_count(db: Database) -> int:
     return db.first("SELECT COUNT(*) AS n FROM managers")["n"]
 
 
+USER_TABLES = {"manager": "managers", "driver": "drivers"}
+
+
+def get_user(db: Database, role: str, user_id: int) -> dict | None:
+    """The manager or driver with this id, with a `role` key added. None if unknown."""
+    table = USER_TABLES.get(role)
+    if table is None:
+        return None
+    row = db.first(f"SELECT id, name, email FROM {table} WHERE id = ?", (user_id,))
+    return {**row, "role": role} if row else None
+
+
 def find_user_by_email(db: Database, email: str) -> dict | None:
     """The manager or driver with this email, with a `role` key added."""
     user = db.first(

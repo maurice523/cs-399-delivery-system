@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_SECRET_KEY = "dev-only-secret-change-me-before-deploying"
 
 
 class Settings(BaseSettings):
@@ -13,7 +14,9 @@ class Settings(BaseSettings):
 
     database_path: Path = BACKEND_DIR / "delivery.db"
     auth_mode: Literal["local", "cloudflare_access"] = "local"
-    secret_key: str = "dev-only-change-me"
+    secret_key: str = DEFAULT_SECRET_KEY
+    cookie_secure: bool = False  # set true when served over https
+    session_hours: int = 12
     demo_password: str = "demo1234"
     seed_on_empty: bool = True
     intake_api_key: str | None = None

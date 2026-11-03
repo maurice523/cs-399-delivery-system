@@ -187,6 +187,7 @@ cs-399-delivery-system/
 │   ├── pyproject.toml       # uv project + dependencies
 │   ├── uv.lock
 │   ├── .python-version      # 3.13
+│   ├── .env.example
 │   ├── migrations/
 │   │   └── 0001_init.sql    # plain SQL schema; also used by `wrangler d1 migrations apply`
 │   ├── app/
@@ -215,7 +216,6 @@ cs-399-delivery-system/
 │   ├── vite.config.js       # dev server on :5174; proxy /api → localhost:8000
 │   └── src/
 │       └── App.jsx          # order form → POST /api/intake/orders (base URL = VITE_API_BASE_URL or '')
-├── .env.example
 ├── README.md                # how to run + demo logins
 └── PLAN.md
 ```

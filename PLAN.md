@@ -2,6 +2,8 @@
 
 Status: **MVP built** (steps 0 to 8 done; run steps are in [README.md](README.md)) · Last updated: 2026-11-03
 
+This file is the **app overview**: what exists, how it fits together and the decisions behind it. Each new feature gets its own short plan in [docs/plans/](docs/plans/) (see [Feature plans](#feature-plans)).
+
 ## Goal
 
 A working MVP that shows orders moving from intake to delivery, used by two actors:
@@ -25,6 +27,7 @@ It runs **locally first**. Later it moves to **Cloudflare** (see [Future: Cloudf
 | 6 | Login | Users are **identified by email**. Locally they sign in with email + demo password; on Cloudflare, Access handles sign-in. The **backend enforces permissions** either way. |
 | 7 | Frontend and backend | **Deployed separately.** The frontend is a static build; the backend is an API only. |
 | 8 | Order input | A **separate fake store website** (`storefront/`) with one form that asks for every order field and posts to **one endpoint**, `POST /api/intake/orders`. It needs no login. The manager app has no order-creation screen. |
+| 9 | Voice message (planned) | A driver can record the reason for a failed delivery and have it turned into text, using a small speech model in the browser. Details in [docs/plans/voice-message.md](docs/plans/voice-message.md). |
 
 ## Repo setup
 
@@ -307,6 +310,14 @@ cd backend && uv run pytest
 5. Deploy `storefront/dist` to its own Pages project. Set `VITE_API_BASE_URL` for it, and add its domain to `INTAKE_ALLOWED_ORIGINS`.
 6. Create an Access application and add a policy that allows the invited emails, plus a Bypass policy (or a service token) for `/api/intake/*`.
 7. Repeat the end-to-end run-through on the live URLs.
+
+## Feature plans
+
+One file per feature in `docs/plans/`. A feature plan links back here for shared context instead of copying it. When a feature ships, move its summary into the sections above and keep the plan file as the record.
+
+| Feature | Status | Plan |
+|---|---|---|
+| Voice message for failed deliveries | Draft, not built | [docs/plans/voice-message.md](docs/plans/voice-message.md) |
 
 ## Still open
 

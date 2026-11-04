@@ -9,4 +9,8 @@ export default defineConfig({
     // Forward API calls to FastAPI so the browser sees one origin (no CORS).
     proxy: { '/api': 'http://localhost:8000' },
   },
+  test: {
+    environment: 'node', // files that need a DOM say so with `// @vitest-environment jsdom`
+    include: ['src/**/*.test.{js,jsx}'],
+  },
 })

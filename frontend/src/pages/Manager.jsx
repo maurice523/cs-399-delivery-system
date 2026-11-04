@@ -142,6 +142,16 @@ export default function Manager() {
           >
             Reset Seed Data
           </button>
+          <button
+            className="btn btn-danger"
+            disabled={busy}
+            onClick={() => {
+              if (!window.confirm('Reset No Data?\n\nThis deletes every order and delivery and leaves none. New orders will come from the store.')) return
+              act(post('/api/orders/reset-empty'), () => 'All orders deleted. Orders from the store will appear here.')
+            }}
+          >
+            Reset No Data
+          </button>
         </div>
 
         <ul className="drivers" aria-label="Drivers">

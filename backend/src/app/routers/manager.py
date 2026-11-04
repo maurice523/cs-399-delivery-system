@@ -59,3 +59,9 @@ async def requeue(order_id: int, db: Database = Depends(get_db)):
 async def reset_demo(db: Database = Depends(get_db)):
     """Back to the starting data: 20 demo orders, 12 assigned and 8 pending. Deletes all other orders."""
     return await services.reset_demo_orders(db)
+
+
+@router.post("/orders/reset-empty", response_model=ResetOut)
+async def reset_empty(db: Database = Depends(get_db)):
+    """Delete every order and delivery, so there are none. New orders then come from the store."""
+    return await services.clear_all_orders(db)

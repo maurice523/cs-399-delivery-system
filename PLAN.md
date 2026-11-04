@@ -175,6 +175,7 @@ A separate site that plays the part of an online shop. It has **one page** and c
 | GET | `/api/orders?status=` | manager | list orders |
 | POST | `/api/orders/auto-assign` | manager | run auto-assign now |
 | POST | `/api/orders/reset-demo` | manager | delete all orders and deliveries, restore the 20 demo orders, auto-assign |
+| POST | `/api/orders/reset-empty` | manager | delete all orders and deliveries, leaving none |
 | POST | `/api/orders/{id}/assign` | manager | assign or reassign to `{driver_id}` |
 | POST | `/api/orders/{id}/unassign` | manager | assigned → pending |
 | POST | `/api/orders/{id}/requeue` | manager | under-review → pending |

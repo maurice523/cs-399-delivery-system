@@ -235,3 +235,12 @@ async def reset_demo_orders(db: Database) -> dict:
     await db.batch(repo.delete_all_orders() + demo_order_stmts())
     await auto_assign(db)
     return {"orders": len(DEMO_ORDERS), "counts": await repo.count_orders_by_status(db)}
+
+
+async def clear_all_orders(db: Database) -> dict:
+    """Manager: delete every order and delivery, leaving none, so a demo can start from zero.
+
+    Drivers and the manager are kept. One batch; nothing to auto-assign afterwards.
+    """
+    await db.batch(repo.delete_all_orders())
+    return {"orders": 0, "counts": await repo.count_orders_by_status(db)}

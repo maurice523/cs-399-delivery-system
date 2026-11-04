@@ -12,6 +12,7 @@ MANAGER_ROUTES = [
     ("get", "/api/drivers"),
     ("post", "/api/orders/auto-assign"),
     ("post", "/api/orders/reset-demo"),
+    ("post", "/api/orders/reset-empty"),
     ("post", "/api/orders/1/assign"),
     ("post", "/api/orders/1/unassign"),
     ("post", "/api/orders/1/requeue"),
@@ -316,3 +317,25 @@ def test_reset_demo_is_the_same_every_time(client, db):
     client.post("/api/orders/reset-demo")
     client.post("/api/orders/reset-demo")
     assert [(o["tracking_number"], o["customer_name"]) for o in repo.list_orders(db)] == before
+
+
+def test_reset_empty_leaves_no_orders(client, db):
+    log_in(client, "driver1@demo.test")
+    client.post("/api/me/start-delivery")  # an open delivery, to be thrown away too
+    client.cookies.clear()
+
+    log_in(client, "jamal@demo.test")
+    response = client.post("/api/orders/reset-empty")
+    assert response.status_code == 200
+    assert response.json() == {"orders": 0, "counts": {}}
+    assert repo.list_orders(db) == []
+    assert sync_db(db).first("SELECT COUNT(*) AS n FROM deliveries")["n"] == 0
+    assert len(repo.drivers_with_load(db)) == 4  # people are kept
+
+
+def test_orders_created_after_reset_empty_are_assigned(client, db):
+    log_in(client, "jamal@demo.test")
+    client.post("/api/orders/reset-empty")
+    order = intake(client).json()
+    assert order["status"] == "assigned"  # all four drivers are free again
+    assert client.post("/api/orders/reset-demo").json()["counts"] == {"assigned": 12, "pending": 8}

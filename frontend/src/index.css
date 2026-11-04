@@ -97,7 +97,7 @@ a { color: var(--assigned); }
 .btn-quiet { border-color: var(--ink); color: var(--ink); background: var(--surface); }
 .btn-quiet:hover:not(:disabled) { background: var(--paper); }
 .btn-success { background: var(--completed); color: #fff; }
-.demo-reset { display: flex; justify-content: flex-end; margin: 0.25rem 0 0.75rem; }
+.demo-reset { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; margin: 0.25rem 0 0.75rem; }
 .btn-danger { border-color: var(--under-review); color: var(--under-review); background: var(--surface); }
 .btn-onink { border-color: #fff; color: #fff; min-height: 2.25rem; white-space: nowrap; }
 .btn-big { min-height: 3.25rem; font-size: 1.05rem; }

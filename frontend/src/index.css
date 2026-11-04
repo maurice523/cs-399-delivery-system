@@ -168,6 +168,32 @@ label { font-weight: 600; }
 .stop-name { font-weight: 700; font-size: 1.1rem; }
 .stop-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; margin-top: 0.6rem; }
 .decline { display: grid; gap: 0.4rem; margin-top: 0.6rem; }
+.decline textarea { resize: vertical; }
+
+/* Voice lab (development only) */
+.lab { max-width: 72rem; display: grid; gap: 0.5rem; }
+.lab code { font-size: 0.9em; }
+.lab input[type='checkbox'] { min-height: 0; width: 1.1rem; height: 1.1rem; padding: 0; margin-right: 0.4rem; vertical-align: middle; }
+.lab-list label { font-weight: 500; }
+.lab-list, .lab-clips { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+.lab-clips li { display: grid; grid-template-columns: minmax(8rem, 12rem) auto 1fr auto; gap: 0.75rem; align-items: center; }
+.lab-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.lab-scroll { overflow-x: auto; }
+.lab-table { border-collapse: collapse; width: 100%; background: var(--surface); }
+.lab-table th, .lab-table td { border: 1px solid var(--line); padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+.lab textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 0.9rem; }
+@media (max-width: 52rem) { .lab-clips li { grid-template-columns: 1fr; } }
+
+/* Record message */
+.voice { display: grid; gap: 0.3rem; margin-top: 0.2rem; }
+.voice-row { display: flex; align-items: center; gap: 0.9rem; }
+.voice-timer { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--under-review); }
+.voice-status { min-height: 1.4em; font-size: 0.95rem; color: var(--ink-soft); }
+.btn-record[data-recording='true'] { border-color: var(--under-review); color: var(--under-review); }
+.btn-record[data-recording='true']::before {
+  content: ''; display: inline-block; width: 0.6rem; height: 0.6rem; margin-right: 0.5rem;
+  border-radius: 50%; background: var(--under-review);
+}
 .dock {
   position: sticky; bottom: 0; margin: 1rem -1rem 0; padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom));
   background: var(--paper); border-top: 1px solid var(--line);

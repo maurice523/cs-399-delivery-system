@@ -29,6 +29,14 @@ describe('createWorkerClient', () => {
     await expect(loading).resolves.toBeUndefined()
   })
 
+  it('can ask for a particular model', async () => {
+    const { worker, client } = setup()
+    const loading = client.load('owner/other-model')
+    expect(worker.sent[0].message).toEqual({ type: 'load', modelId: 'owner/other-model', id: 1 })
+    worker.reply({ type: 'ready', id: 1 })
+    await loading
+  })
+
   it('sends audio and moves its memory to the worker, then resolves with the text', async () => {
     const { worker, client } = setup()
     const audio = new Float32Array(100)

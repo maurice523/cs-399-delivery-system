@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api } from '../api.js'
 import { useAuth } from '../auth.jsx'
+import DeclineForm from '../components/DeclineForm.jsx'
 import TopBar from '../components/TopBar.jsx'
 import { Banner, Empty, Pips, StatusTag, formatWhen } from '../components/ui.jsx'
 import { usePolling } from '../usePolling.js'
@@ -33,7 +34,6 @@ export default function Driver() {
   const [notice, setNotice] = useState(null)
   const [busy, setBusy] = useState(false)
   const [declining, setDeclining] = useState(null) // the stop whose "not delivered" form is open
-  const [reason, setReason] = useState('')
 
   async function act(request) {
     setBusy(true)
@@ -41,7 +41,6 @@ export default function Driver() {
     try {
       setData(await request())
       setDeclining(null)
-      setReason('')
     } catch (e) {
       if (e.status === 401) expire()
       else {
@@ -97,18 +96,11 @@ export default function Driver() {
               {out.map((o) => (
                 <Stop key={o.id} order={o}>
                   {declining === o.delivery_id ? (
-                    <div className="decline">
-                      <label htmlFor={`why-${o.id}`}>What happened? (optional)</label>
-                      <textarea id={`why-${o.id}`} rows={2} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
-                      <div className="stop-actions">
-                        <button className="btn btn-danger btn-big" disabled={busy} onClick={() => report(o.delivery_id, false, reason)}>
-                          Confirm not delivered
-                        </button>
-                        <button className="btn btn-quiet btn-big" disabled={busy} onClick={() => setDeclining(null)}>
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
+                    <DeclineForm
+                      busy={busy}
+                      onConfirm={(reason) => report(o.delivery_id, false, reason)}
+                      onCancel={() => setDeclining(null)}
+                    />
                   ) : (
                     <div className="stop-actions">
                       <button className="btn btn-success btn-big" disabled={busy} onClick={() => report(o.delivery_id, true)}>
@@ -117,10 +109,7 @@ export default function Driver() {
                       <button
                         className="btn btn-danger btn-big"
                         disabled={busy}
-                        onClick={() => {
-                          setDeclining(o.delivery_id)
-                          setReason('')
-                        }}
+                        onClick={() => setDeclining(o.delivery_id)}
                       >
                         Not delivered
                       </button>

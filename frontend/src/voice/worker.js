@@ -12,7 +12,7 @@ env.localModelPath = config.modelsPath
 env.backends.onnx.wasm.wasmPaths = wasmPathsFrom(config)
 
 const transcriber = createTranscriber({
-  loadPipeline: () => pipeline('automatic-speech-recognition', config.modelId, { dtype: config.dtype, device: config.device }),
+  loadPipeline: (modelId = config.modelId) => pipeline('automatic-speech-recognition', modelId, { dtype: config.dtype, device: config.device }),
 })
 
 self.onmessage = async ({ data }) => {

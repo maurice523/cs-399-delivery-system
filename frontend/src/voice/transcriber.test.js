@@ -89,6 +89,31 @@ describe('createTranscriber', () => {
     expect(loadPipeline).toHaveBeenCalledTimes(2)
   })
 
+  it('loads the model a load request names, and transcribes with it afterwards', async () => {
+    const loadPipeline = vi.fn(async (modelId) => async () => ({ text: `heard by ${modelId}` }))
+    const transcriber = createTranscriber({ loadPipeline })
+    await transcriber.handle({ type: 'load', id: 1, modelId: 'owner/one' })
+    expect(loadPipeline).toHaveBeenCalledWith('owner/one')
+    expect((await transcriber.handle({ type: 'transcribe', id: 2, audio: AUDIO })).text).toBe('heard by owner/one')
+  })
+
+  it('uses the default model (no id passed on) when none is named', async () => {
+    const loadPipeline = vi.fn(async () => async () => ({ text: 'ok' }))
+    await createTranscriber({ loadPipeline }).handle({ type: 'load', id: 1 })
+    expect(loadPipeline).toHaveBeenCalledWith(undefined)
+  })
+
+  it('keeps each model it has loaded, so switching back does not load again', async () => {
+    const loadPipeline = vi.fn(async (modelId) => async () => ({ text: modelId }))
+    const transcriber = createTranscriber({ loadPipeline })
+    await transcriber.handle({ type: 'load', id: 1, modelId: 'a/a' })
+    await transcriber.handle({ type: 'load', id: 2, modelId: 'b/b' })
+    expect((await transcriber.handle({ type: 'transcribe', id: 3, audio: AUDIO })).text).toBe('b/b')
+    await transcriber.handle({ type: 'load', id: 4, modelId: 'a/a' })
+    expect((await transcriber.handle({ type: 'transcribe', id: 5, audio: AUDIO })).text).toBe('a/a')
+    expect(loadPipeline).toHaveBeenCalledTimes(2)
+  })
+
   it('reports an unknown message instead of ignoring it', async () => {
     const reply = await createTranscriber({ loadPipeline: async () => async () => ({}) }).handle({ type: 'dance', id: 9 })
     expect(reply).toEqual({ type: 'error', id: 9, message: 'Unknown message type "dance"' })

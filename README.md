@@ -48,15 +48,26 @@ Open http://localhost:5173. The login page has one-tap buttons for these account
 
 Screens refresh every 3 seconds, so changes made in one window appear in the others.
 
-## Voice input (in progress)
+## Voice input
 
-Drivers will be able to speak the reason on the **Not delivered** form, and the app turns it into text on their own device. The plan is in [docs/plans/voice-message.md](docs/plans/voice-message.md). The button isn't built yet; what exists is the one-time model download. It needs internet (about 32 MB) and is safe to run again:
+On the **Not delivered** form, a driver can press **Record message** and speak the reason. The app turns it into text on their own device (nothing is uploaded) and puts it in the reason box to check and edit before confirming. The design, the model comparison and the test results are in [docs/plans/voice-message.md](docs/plans/voice-message.md).
+
+**One-time setup** on every machine (needs internet, about 78 MB, safe to run again):
 
 ```bash
-cd frontend && npm run fetch-model
+cd frontend && npm install && npm run fetch-model
 ```
 
-The model and the files it needs go into `frontend/public/models/` and `frontend/public/ort/`, which git ignores, so every machine runs this once after `npm install`. If `huggingface.co` is blocked on your network, copy `frontend/public/models/` from a teammate who has already run it. Which model is used is set in `frontend/voice-model.json`. To fetch another one for comparison: `npm run fetch-model -- --model owner/name`.
+The model and the runtime files go into `frontend/public/models/` and `frontend/public/ort/`, which git ignores. If `huggingface.co` is blocked on your network, copy `frontend/public/models/` from a teammate who has already run it.
+
+**Using it:** sign in as a driver, press **Start delivery**, then **Not delivered**, then **Record message**. The browser asks for the microphone the first time. Speak for up to 30 seconds and press **Stop recording**; after a couple of seconds the text appears in the box.
+
+**Good to know**
+- Chrome is the target browser. The microphone only works on `localhost` or an `https` address.
+- If the model hasn't been downloaded, or the browser can't record, the Record button simply doesn't appear and typing works as before.
+- The model is set in `frontend/voice-model.json` (currently Whisper base.en). To switch, change `modelId` there and run `npm run fetch-model`.
+- To compare models with your own voice, run `npm run dev` and open http://localhost:5173/voice-lab (development only). Add audio files, or record clips, type what was said, and run. Fetch the other candidates first with `npm run fetch-model -- --model onnx-community/moonshine-base-ONNX` (also `onnx-community/whisper-tiny.en` and `onnx-community/moonshine-tiny-ONNX`).
+- `npm run build` copies everything in `frontend/public/` into `frontend/dist/`, so before building for a release keep only the model you use in `frontend/public/models/`.
 
 ## Rules in one place
 
@@ -68,6 +79,10 @@ The model and the files it needs go into `frontend/public/models/` and `frontend
 
 ```bash
 cd backend && uv run pytest
+```
+
+```bash
+cd frontend && npm test
 ```
 
 ## Reset the demo data

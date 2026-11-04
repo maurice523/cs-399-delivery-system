@@ -30,9 +30,9 @@ export function createWorkerClient({ createWorker = () => new Worker(new URL('./
     })
 
   return {
-    /** Loads the model (resolves when it is ready). */
-    load: async () => {
-      await request({ type: 'load' })
+    /** Loads the model (resolves when it is ready). Without an id, the model in voice-model.json. */
+    load: async (modelId) => {
+      await request({ type: 'load', modelId })
     },
     /** Transcribes mono 16 kHz samples. The array's memory moves to the worker, so don't reuse it. */
     transcribe: async (audio) => (await request({ type: 'transcribe', audio }, [audio.buffer])).text,

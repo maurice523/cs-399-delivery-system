@@ -73,7 +73,8 @@ class DriverOut(BaseModel):
     max_orders: int
     assigned_count: int
     out_count: int
-    state: Literal["free", "full", "out"]
+    on_run: bool
+    state: Literal["free", "full", "out", "returning"]
 
 
 class AssignIn(BaseModel):

@@ -131,6 +131,7 @@ label { font-weight: 600; }
 }
 .driver[data-state='free'] { border-color: var(--completed); }
 .driver[data-state='out'] { border-color: var(--out-for-delivery); }
+.driver[data-state='returning'] { border-color: var(--under-review); }
 
 .pips { display: inline-flex; gap: 0.25rem; margin: 0.2rem 0; }
 .pip { width: 1rem; height: 1rem; border-radius: 3px; border: 2px solid var(--line); }

@@ -53,6 +53,7 @@ export default function Driver() {
   }
 
   const startDelivery = () => act(() => api('/api/me/start-delivery', { method: 'POST' }))
+  const finishDelivery = () => act(() => api('/api/me/finish-delivery', { method: 'POST' }))
   const report = (deliveryId, success, why) =>
     act(() => api(`/api/deliveries/${deliveryId}/result`, { method: 'POST', body: { success, reason: why || null } }))
 
@@ -83,7 +84,9 @@ export default function Driver() {
             <Pips max={driver.max_orders} assigned={driver.assigned_count} out={driver.out_count} />
             {driver.state === 'out'
               ? `${driver.out_count} out for delivery`
-              : `${driver.assigned_count} of ${driver.max_orders} orders`}
+              : driver.state === 'returning'
+                ? 'Delivery complete. Press Finish delivery when you are done.'
+                : `${driver.assigned_count} of ${driver.max_orders} orders`}
           </p>
         </header>
 
@@ -121,7 +124,21 @@ export default function Driver() {
           </section>
         )}
 
-        {out.length === 0 && (
+        {driver.state === 'returning' && (
+          <>
+            <section className="section">
+              <h2>Run complete</h2>
+              <Empty>Every order is reported. New orders arrive once you press Finish delivery.</Empty>
+            </section>
+            <div className="dock">
+              <button className="btn btn-primary btn-big btn-wide" disabled={busy} onClick={finishDelivery}>
+                Finish delivery
+              </button>
+            </div>
+          </>
+        )}
+
+        {out.length === 0 && driver.state !== 'returning' && (
           <section className="section">
             <h2>
               Assigned <span className="count">{assigned.length}</span>
@@ -138,7 +155,7 @@ export default function Driver() {
           </section>
         )}
 
-        {out.length === 0 && assigned.length > 0 && (
+        {out.length === 0 && driver.state !== 'returning' && assigned.length > 0 && (
           <div className="dock">
             <button className="btn btn-primary btn-big btn-wide" disabled={busy} onClick={startDelivery}>
               Start delivery ({assigned.length})

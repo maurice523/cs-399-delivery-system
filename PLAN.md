@@ -20,7 +20,7 @@ It runs **locally** and on **Cloudflare** at `routewise.mauriceneme.com` (see [C
 | # | Topic | Decision |
 |---|---|---|
 | 1 | Assignment | **Automatic.** The manager can override it: reassign or unassign any pending or assigned order. |
-| 2 | Driver "free" rule | A driver is free when they are **not out on a delivery** and have **fewer than 3 assigned orders**. When one becomes free, the next pending order goes to them immediately. |
+| 2 | Driver "free" rule | A driver is free when they are **not on a run** (from Start delivery until they press **Finish delivery**) and have **fewer than 3 assigned orders**. When one becomes free, the next pending order goes to them immediately. Details in [docs/plans/finish-delivery.md](docs/plans/finish-delivery.md). |
 | 3 | Seed state | 4 drivers × 3 orders = **12 assigned, 8 pending, 0 under review** on first load. |
 | 4 | Under review | The manager reviews the order and can **return it to pending**, which puts it back into the auto-assign rules. |
 | 5 | Run target | **Local and Cloudflare:** the frontend and store as static-asset Workers (Pages now runs on Workers), a Python Worker for the API, D1 for the database. |
@@ -69,7 +69,7 @@ All status changes go through one module (`services.py`). Any other move is refu
 
 1. **When it runs:**
    - a new order is created
-   - a driver reports a delivery (it only assigns to drivers who are free, so nothing changes until their whole run is reported)
+   - a driver presses Finish delivery (reporting orders does not free them, so nothing changes until then)
    - the manager reassigns an order (the driver it left now has room)
    - the manager returns an under-review order to pending
    - the manager clicks "Auto-assign"
@@ -78,7 +78,7 @@ All status changes go through one module (`services.py`). Any other move is refu
 3. **Which driver gets it:** among free drivers, the one with the fewest assigned orders; ties go to the lowest driver id.
 4. **Repeat** until there are no pending orders or no free drivers.
 
-"Start delivery" takes **all** of the driver's assigned orders. While those orders are out, the driver gets nothing new. When the last one is reported, the driver is free again and gets up to 3 new orders.
+"Start delivery" takes **all** of the driver's assigned orders. While those orders are out, the driver gets nothing new. When the last one is reported the driver is **Returning**. They press **Finish delivery** to become free and get up to 3 new orders.
 
 ### How each action writes to the database (works on both SQLite and D1)
 
@@ -139,6 +139,7 @@ A logged-in driver only ever sees their own data.
 
 - **Assigned (n/3)** list, with a **Start delivery** button that moves all of these orders to out-for-delivery.
 - **Out for delivery** list, with **Delivered** and **Failed** buttons on each order. Failed asks for an optional reason.
+- **Finish delivery** button, shown once every order is reported. It frees the driver for new orders.
 - **Recent deliveries:** the last 10 reported, with a Delivered / Not delivered tag.
 
 ## 4. Order input: fake store website (`storefront/`)
@@ -182,6 +183,7 @@ A separate site that plays the part of an online shop. It has **one page** and c
 | GET | `/api/drivers` | manager | drivers with their current load and state |
 | GET | `/api/me/orders` | driver | the driver's own assigned and out-for-delivery orders, plus history |
 | POST | `/api/me/start-delivery` | driver | all assigned → out-for-delivery |
+| POST | `/api/me/finish-delivery` | driver | end the run; the driver is free and auto-assign tops them up (409 if orders are still out) |
 | POST | `/api/deliveries/{id}/result` | driver (owner only) | `{success, reason?}` → completed or under-review |
 
 **About the intake endpoint:**

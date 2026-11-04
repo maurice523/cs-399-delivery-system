@@ -222,7 +222,7 @@ def test_another_drivers_delivery_looks_like_it_does_not_exist(db):
 # --- The refill rule ---------------------------------------------------------------
 
 
-def test_driver_is_refilled_only_after_reporting_the_whole_run(db):
+def test_driver_is_refilled_only_after_finishing_the_run(db):
     first, second, third = services.start_delivery(db, 1)
     oldest_pending = [o["id"] for o in repo.pending_orders(db)][:3]
 
@@ -233,10 +233,104 @@ def test_driver_is_refilled_only_after_reporting_the_whole_run(db):
 
     services.report_result(db, 1, third["id"], success=True)
     driver = repo.get_driver_with_load(db, 1)
-    assert (driver["assigned_count"], driver["out_count"]) == (3, 0)
+    assert (driver["assigned_count"], driver["out_count"], driver["on_run"]) == (0, 0, 1)  # returning, not free
+    assert count_by_status(db)["pending"] == 8
+
+    services.finish_delivery(db, 1)
+    driver = repo.get_driver_with_load(db, 1)
+    assert (driver["assigned_count"], driver["out_count"], driver["on_run"]) == (3, 0, 0)
     taken = [o["order_id"] for o in repo.driver_assigned_orders(db, 1)]
     assert taken == oldest_pending  # the oldest pending orders, in order
     assert count_by_status(db) == {"assigned": 12, "completed": 2, "under-review": 1, "pending": 5}
+
+
+def report_all(db, driver_id):
+    for d in repo.open_deliveries(db, driver_id):
+        services.report_result(db, driver_id, d["id"], success=True)
+
+
+def test_finish_with_orders_still_out_is_refused(db):
+    first = services.start_delivery(db, 1)[0]
+    services.report_result(db, 1, first["id"], success=True)
+    with pytest.raises(ConflictError, match="report every order"):
+        services.finish_delivery(db, 1)
+
+
+def test_finish_without_a_run_is_refused(db):
+    with pytest.raises(ConflictError, match="no delivery to finish"):
+        services.finish_delivery(db, 1)
+
+
+def test_finish_twice_is_refused(db):
+    services.start_delivery(db, 1)
+    report_all(db, 1)
+    services.finish_delivery(db, 1)
+    with pytest.raises(ConflictError, match="no delivery to finish"):
+        services.finish_delivery(db, 1)
+
+
+def test_finish_for_unknown_driver_is_not_found(db):
+    with pytest.raises(services.NotFoundError):
+        services.finish_delivery(db, 999)
+
+
+def test_returning_driver_gets_nothing_from_new_orders_or_auto_assign(fleet_db):
+    services.create_order(fleet_db, order_fields())  # driver 1
+    services.start_delivery(fleet_db, 1)
+    report_all(fleet_db, 1)
+    later = [driver_of(fleet_db, services.create_order(fleet_db, order_fields())["id"]) for _ in range(4)]
+    assert 1 not in later
+    assert repo.get_driver_with_load(fleet_db, 1)["assigned_count"] == 0
+
+
+def test_manager_cannot_assign_to_a_returning_driver(fleet_db):
+    services.create_order(fleet_db, order_fields())  # driver 1
+    services.start_delivery(fleet_db, 1)
+    report_all(fleet_db, 1)
+    held = order_in_state(fleet_db, "pending")
+    with pytest.raises(ConflictError, match="not finished"):
+        services.assign_order(fleet_db, held["id"], 1)
+
+
+def test_finish_picks_up_orders_that_waited(fleet_db):
+    services.create_order(fleet_db, order_fields())  # driver 1
+    services.start_delivery(fleet_db, 1)
+    report_all(fleet_db, 1)
+    services.create_order(fleet_db, order_fields())  # goes to driver 2, 3 or 4
+    services.finish_delivery(fleet_db, 1)
+    assert repo.get_driver_with_load(fleet_db, 1)["on_run"] == 0
+    assert services.create_order(fleet_db, order_fields())["status"] == "assigned"
+
+
+def test_resets_clear_the_run(db):
+    services.start_delivery(db, 1)
+    services.reset_demo_orders(db)
+    assert repo.get_driver_with_load(db, 1)["on_run"] == 0
+    services.start_delivery(db, 1)
+    services.clear_all_orders(db)
+    assert all(d["on_run"] == 0 for d in repo.drivers_with_load(db))
+
+
+def test_trigger_blocks_ending_a_run_with_orders_out(db):
+    services.start_delivery(db, 1)
+    with pytest.raises(ConflictError, match="still has orders out"):
+        sync_db(db).batch([real_repo.set_driver_on_run(1, False)])
+
+
+def test_concurrent_finishes_give_one_success(db):
+    services.start_delivery(db, 1)
+    report_all(db, 1)
+
+    def attempt(_):
+        try:
+            services.finish_delivery(db, 1)
+            return "ok"
+        except ConflictError:
+            return "conflict"
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(attempt, range(2)))
+    assert results.count("ok") == 1
 
 
 def test_a_driver_out_on_delivery_gets_no_new_orders(fleet_db):
@@ -256,6 +350,7 @@ def test_a_failed_order_goes_back_through_the_cycle(db):
     # Finish the run; driver 1 is free and picks up pending orders, oldest first (this one is among them).
     for d in repo.open_deliveries(db, 1):
         services.report_result(db, 1, d["id"], success=True)
+    services.finish_delivery(db, 1)
     assert status_of(db, order_id) == "assigned"
     # The failed attempt stays in the history.
     attempts = sync_db(db).all("SELECT outcome FROM deliveries WHERE order_id = ? ORDER BY id", (order_id,))

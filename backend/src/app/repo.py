@@ -8,7 +8,7 @@ from app.db import Database, Stmt
 
 # A driver's load: orders waiting for them (assigned) and orders on the road.
 DRIVER_COLUMNS = """
-    d.id, d.name, d.email, d.phone, d.vehicle, d.license_plate, d.max_orders,
+    d.id, d.name, d.email, d.phone, d.vehicle, d.license_plate, d.max_orders, d.on_run,
     (SELECT COUNT(*) FROM assigned_orders a JOIN orders o ON o.id = a.order_id
       WHERE a.driver_id = d.id AND a.is_active = 1 AND o.status = 'assigned') AS assigned_count,
     (SELECT COUNT(*) FROM assigned_orders a JOIN orders o ON o.id = a.order_id
@@ -199,7 +199,7 @@ def auto_assign(order_id: int, driver_id: int, now: str) -> list[Stmt]:
         Stmt(
             "INSERT INTO assigned_orders (order_id, driver_id, assigned_at, assigned_by, is_active)"
             f" SELECT ?, id, ?, 'auto', 1 FROM (SELECT {DRIVER_COLUMNS} FROM drivers d WHERE d.id = ?)"
-            " WHERE out_count = 0 AND assigned_count < max_orders",
+            " WHERE on_run = 0 AND out_count = 0 AND assigned_count < max_orders",
             (order_id, now, driver_id),
         ),
         Stmt(
@@ -231,17 +231,29 @@ def require_assigned_to(order_id: int, driver_id: int) -> Stmt:
 def require_driver_free(driver_id: int) -> Stmt:
     return require(
         f"EXISTS (SELECT 1 FROM (SELECT {DRIVER_COLUMNS} FROM drivers d WHERE d.id = ?)"
-        " WHERE out_count = 0 AND assigned_count < max_orders)",
+        " WHERE on_run = 0 AND out_count = 0 AND assigned_count < max_orders)",
         (driver_id,),
     )
 
 
-def require_driver_not_out(driver_id: int) -> Stmt:
+def require_driver_not_on_run(driver_id: int) -> Stmt:
+    return require("EXISTS (SELECT 1 FROM drivers WHERE id = ? AND on_run = 0)", (driver_id,))
+
+
+def require_driver_on_run(driver_id: int) -> Stmt:
+    return require("EXISTS (SELECT 1 FROM drivers WHERE id = ? AND on_run = 1)", (driver_id,))
+
+
+def require_driver_no_open_orders(driver_id: int) -> Stmt:
     return require(
         "NOT EXISTS (SELECT 1 FROM assigned_orders a JOIN orders o ON o.id = a.order_id"
         " WHERE a.driver_id = ? AND a.is_active = 1 AND o.status = 'out-for-delivery')",
         (driver_id,),
     )
+
+
+def set_driver_on_run(driver_id: int, on_run: bool) -> Stmt:
+    return Stmt("UPDATE drivers SET on_run = ? WHERE id = ?", (1 if on_run else 0, driver_id))
 
 
 def require_open_delivery(delivery_id: int) -> Stmt:
@@ -291,7 +303,9 @@ def finish_delivery(delivery_id: int, outcome: str, failure_reason: str | None, 
 
 def delete_all_orders() -> list[Stmt]:
     """Every order and everything that hangs off one; drivers and managers stay. Children first."""
-    return [Stmt(f"DELETE FROM {table}") for table in ("deliveries", "assigned_orders", "orders")]
+    return [Stmt(f"DELETE FROM {table}") for table in ("deliveries", "assigned_orders", "orders")] + [
+        Stmt("UPDATE drivers SET on_run = 0")
+    ]
 
 
 def delete_everything() -> list[Stmt]:

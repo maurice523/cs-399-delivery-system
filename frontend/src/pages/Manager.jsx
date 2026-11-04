@@ -7,6 +7,7 @@ import { usePolling } from '../usePolling.js'
 
 function driverStateText(driver) {
   if (driver.state === 'out') return `Out with ${driver.out_count}`
+  if (driver.state === 'returning') return 'Returning'
   if (driver.state === 'full') return `Full, ${driver.assigned_count} of ${driver.max_orders}`
   return `Free, ${driver.assigned_count} of ${driver.max_orders}`
 }
@@ -200,7 +201,7 @@ export default function Manager() {
               ))}
             </ul>
           ) : (
-            <Empty>No pending orders. Orders wait here when every driver is full or out on a delivery.</Empty>
+            <Empty>No pending orders. Orders wait here when every driver is full, out or returning.</Empty>
           )}
         </Section>
 

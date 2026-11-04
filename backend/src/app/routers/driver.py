@@ -33,3 +33,9 @@ async def start_delivery(user: User = Depends(require_driver), db: Database = De
 async def report_result(delivery_id: int, body: ResultIn, user: User = Depends(require_driver), db: Database = Depends(get_db)):
     await services.report_result(db, user.id, delivery_id, body.success, body.reason)
     return await board(db, user.id)
+
+
+@router.post("/me/finish-delivery", response_model=DriverBoardOut)
+async def finish_delivery(user: User = Depends(require_driver), db: Database = Depends(get_db)):
+    await services.finish_delivery(db, user.id)
+    return await board(db, user.id)

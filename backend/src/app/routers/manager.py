@@ -11,6 +11,8 @@ router = APIRouter(prefix="/api", tags=["manager"], dependencies=[Depends(requir
 def with_state(driver: dict) -> dict:
     if driver["out_count"] > 0:
         state = "out"
+    elif driver["on_run"]:
+        state = "returning"
     elif driver["assigned_count"] >= driver["max_orders"]:
         state = "full"
     else:

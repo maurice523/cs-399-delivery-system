@@ -20,6 +20,7 @@ MANAGER_ROUTES = [
 DRIVER_ROUTES = [
     ("get", "/api/me/orders"),
     ("post", "/api/me/start-delivery"),
+    ("post", "/api/me/finish-delivery"),
     ("post", "/api/deliveries/1/result"),
 ]
 
@@ -169,8 +170,12 @@ def test_driver_runs_a_full_delivery_through_the_api(client, db):
     assert board["history"][0]["failure_reason"] == "No one home"
     board = client.post(f"/api/deliveries/{third}/result", json={"success": True}).json()
 
-    # The run is over, so the driver is topped back up from the pending orders.
-    assert board["out_for_delivery"] == [] and len(board["assigned"]) == 3
+    # Everything is reported, but the driver is not free until they finish the run.
+    assert board["out_for_delivery"] == [] and board["assigned"] == []
+    assert board["driver"]["state"] == "returning"
+
+    board = client.post("/api/me/finish-delivery").json()
+    assert len(board["assigned"]) == 3
     assert board["driver"]["state"] == "full"
     assert len(board["history"]) == 3
     assert repo.count_orders_by_status(db) == {"assigned": 12, "completed": 2, "under-review": 1, "pending": 5}
@@ -185,6 +190,18 @@ def test_driver_errors(client):
     assert client.post("/api/deliveries/1/result", json={}).status_code == 422
     too_long = client.post("/api/deliveries/1/result", json={"success": False, "reason": "x" * 501})
     assert too_long.status_code == 422
+
+
+def test_finish_errors_and_manager_view(client, db):
+    log_in(client, "driver1@demo.test")
+    assert client.post("/api/me/finish-delivery").status_code == 409  # no run
+    board = client.post("/api/me/start-delivery").json()
+    assert client.post("/api/me/finish-delivery").status_code == 409  # orders still out
+    for o in board["out_for_delivery"]:
+        client.post(f"/api/deliveries/{o['delivery_id']}/result", json={"success": True})
+    log_in(client, "jamal@demo.test")
+    driver1 = client.get("/api/drivers").json()[0]
+    assert driver1["state"] == "returning" and driver1["on_run"] is True
 
 
 def test_starting_with_nothing_assigned_is_a_conflict(fleet_client):

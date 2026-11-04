@@ -1,6 +1,6 @@
-# Package Tracking MVP — Plan
+# Routewise: package tracking MVP — Plan
 
-Status: **MVP built** (steps 0 to 8 done; run steps are in [README.md](README.md)) · Last updated: 2026-11-03
+Status: **MVP built, voice input built, deployed to Cloudflare at routewise.mauriceneme.com (2026-11-04)** (run steps are in [README.md](README.md), deploy steps in [docs/cloudflare-setup.md](docs/cloudflare-setup.md)) · Last updated: 2026-11-04
 
 This file is the **app overview**: what exists, how it fits together and the decisions behind it. Each new feature gets its own short plan in [docs/plans/](docs/plans/) (see [Feature plans](#feature-plans)).
 
@@ -13,7 +13,7 @@ A working MVP that shows orders moving from intake to delivery, used by two acto
 
 New orders come from a separate **fake store website**. It stands in for a real shop sending orders, and it can only do one thing: send a new order to a single API endpoint.
 
-It runs **locally first**. Later it moves to **Cloudflare** (see [Future: Cloudflare deployment](#future-cloudflare-deployment)), and the local version is built so that move is mostly swapping adapters, not rewriting.
+It runs **locally** and on **Cloudflare** at `routewise.mauriceneme.com` (see [Cloudflare deployment](#cloudflare-deployment)). The same code does both: `db.py` picks SQLite locally and D1 inside the Worker.
 
 ## Decisions so far
 
@@ -23,28 +23,33 @@ It runs **locally first**. Later it moves to **Cloudflare** (see [Future: Cloudf
 | 2 | Driver "free" rule | A driver is free when they are **not out on a delivery** and have **fewer than 3 assigned orders**. When one becomes free, the next pending order goes to them immediately. |
 | 3 | Seed state | 4 drivers × 3 orders = **12 assigned, 8 pending, 0 under review** on first load. |
 | 4 | Under review | The manager reviews the order and can **return it to pending**, which puts it back into the auto-assign rules. |
-| 5 | Run target | **Local now. Cloudflare later:** Pages for the frontend, D1 for the database, Access for login. |
-| 6 | Login | Users are **identified by email**. Locally they sign in with email + demo password; on Cloudflare, Access handles sign-in. The **backend enforces permissions** either way. |
+| 5 | Run target | **Local and Cloudflare:** the frontend and store as static-asset Workers (Pages now runs on Workers), a Python Worker for the API, D1 for the database. |
+| 6 | Login | Users are **identified by email**. Locally **and on the live site** they sign in with a demo account (one tap) or email + shared demo password, because the audience has no known emails. Cloudflare Access is built and tested but not switched on (`AUTH_MODE=cloudflare_access`). The **backend enforces permissions** either way. |
 | 7 | Frontend and backend | **Deployed separately.** The frontend is a static build; the backend is an API only. |
 | 8 | Order input | A **separate fake store website** (`storefront/`) with one form that asks for every order field and posts to **one endpoint**, `POST /api/intake/orders`. It needs no login. The manager app has no order-creation screen. |
-| 9 | Voice message (planned) | A driver can record the reason for a failed delivery and have it turned into text, using a small speech model in the browser. Details in [docs/plans/voice-message.md](docs/plans/voice-message.md). |
+| 9 | Voice message | A driver can record the reason for a failed delivery and have it turned into text, using a small speech model in the browser (**Moonshine tiny**, because it fits Pages' 25 MiB file limit). Details in [docs/plans/voice-message.md](docs/plans/voice-message.md). |
+| 10 | Name and domain | The app is **Routewise**, at `routewise.mauriceneme.com`. The fake store is at `routewise-store.mauriceneme.com`. |
+| 11 | Async database | All database calls are `async`/`await`, because the D1 binding in a Python Worker is async. Tests stay plain functions: `backend/tests/sync.py` runs the async code for them. |
 
 ## Repo setup
 
-- **Root:** a git repo on `main`, with no commits yet.
+- **Root:** a git repo on `main`.
 - **`backend/`:** a **uv** project (Python 3.13, set in `.python-version`).
   - Dependencies are added with `uv add` and recorded in `pyproject.toml` and `uv.lock`.
   - Commands are run with `uv run`.
-  - The placeholder `main.py` that `uv init` created will be replaced by the `app/` package.
-- **`frontend/`:** a **React app made with Vite** (JavaScript), using npm, for the manager and drivers. The folder is still empty, so step 0 creates it with `npm create vite@latest . -- --template react`.
-- **`storefront/`:** a second, small Vite React app for the fake store website, created the same way in step 0.
-- **Root `.gitignore`:** covers `.venv/`, `__pycache__/`, `*.db`, `.env`, `.dev.vars`, `.wrangler/`, `node_modules/` and `frontend/dist/`.
+  - `dependencies` lists only what the Cloudflare Worker needs (`fastapi`, `pydantic-settings`, `pyjwt[crypto]`). Local-only packages (`bcrypt`, `faker`, `uvicorn`, test tools, `workers-py`) are in the `dev` group, and `bcrypt`/`faker` are imported only when used so the Worker never loads them.
+  - `worker.py` and `wrangler.jsonc` are the Cloudflare entry point and config.
+- **`frontend/`:** a **React app made with Vite** (JavaScript), using npm, for the manager and drivers, including the voice input code.
+- **`storefront/`:** a second, small Vite React app for the fake store website.
+- **`docs/`:** feature plans in `docs/plans/` and the Cloudflare deploy steps in `docs/cloudflare-setup.md`.
+- **Root `.gitignore`:** covers `.venv/`, `__pycache__/`, `*.db`, `.env`, `.dev.vars`, `.wrangler/`, `node_modules/`, `dist/`, `python_modules/` and the downloaded voice models.
 
 ## Stack
 
-- **Backend:** Python 3.13 (uv), FastAPI, Pydantic, Python's built-in `sqlite3` with **plain SQL**, pytest
-- **Database:** SQLite locally; the schema lives in plain `.sql` migration files that Cloudflare D1 can apply without changes
+- **Backend:** Python 3.13 (uv), FastAPI, Pydantic, **plain SQL** through an async adapter (`sqlite3` locally, D1 on Cloudflare), pytest
+- **Database:** SQLite locally and Cloudflare D1 deployed; the schema lives in plain `.sql` migration files used by both
 - **Auth (local):** email + password checked against a bcrypt hash; a signed token in an httpOnly cookie
+- **Auth (Cloudflare):** Cloudflare Access signs people in; the Worker checks the `Cf-Access-Jwt-Assertion` token and finds the user by email
 - **Frontend:** React (Vite, npm), React Router, plain CSS; views refresh themselves every 3 seconds
 - **Storefront:** React (Vite, npm), a single page with no router and no login
 
@@ -83,7 +88,7 @@ Every action works in three steps:
 2. **Decide** the changes in Python.
 3. **Write** all of the changes as one batch of SQL statements, applied together or not at all.
 
-Each batch starts with **guards**: statements that check what we read is still true (the order still has that status, the driver is still free). They write into a table that must stay empty (`guard`, migration `0002_guard.sql`) and fail its CHECK when the condition is false, which rolls the whole batch back. The database triggers from step 1 are a second safety net. If two people click at the same moment, the second click gets a 409 error instead of the order being assigned twice. D1 doesn't support long-running transactions, only batches, so following this pattern now means the logic won't need changing later.
+Each batch starts with **guards**: statements that check what we read is still true (the order still has that status, the driver is still free). They write into a table that must stay empty (`guard`, migration `0002_guard.sql`) and fail its CHECK when the condition is false, which rolls the whole batch back. The database triggers from step 1 are a second safety net. If two people click at the same moment, the second click gets a 409 error instead of the order being assigned twice. D1 doesn't support long-running transactions, only batches, which is why the pattern is used. A failed guard on D1 behaves the same as locally (checked against `wrangler dev`'s local D1).
 
 **Manager overrides** follow the same free-driver rule as auto-assign: Jamal can assign or reassign to a driver who is not out on a delivery and has fewer than 3 orders. He can't move an order that is already out for delivery.
 
@@ -169,6 +174,7 @@ A separate site that plays the part of an online shop. It has **one page** and c
 | POST | `/api/intake/orders` | **storefront (no login)** | the **only** way to create an order; then auto-assign runs. Returns the new order's id and tracking number. |
 | GET | `/api/orders?status=` | manager | list orders |
 | POST | `/api/orders/auto-assign` | manager | run auto-assign now |
+| POST | `/api/orders/reset-demo` | manager | delete all orders and deliveries, restore the 20 demo orders, auto-assign |
 | POST | `/api/orders/{id}/assign` | manager | assign or reassign to `{driver_id}` |
 | POST | `/api/orders/{id}/unassign` | manager | assigned → pending |
 | POST | `/api/orders/{id}/requeue` | manager | under-review → pending |
@@ -192,22 +198,24 @@ cs-399-delivery-system/
 │   ├── uv.lock
 │   ├── .python-version      # 3.13
 │   ├── .env.example
+│   ├── worker.py            # Cloudflare Worker entry point (wraps the FastAPI app)
+│   ├── wrangler.jsonc       # Worker route, D1 binding and settings
 │   ├── migrations/
 │   │   └── 0001_init.sql    # plain SQL schema; also used by `wrangler d1 migrations apply`
 │   ├── app/
 │   │   ├── main.py          # FastAPI app (API only)
 │   │   ├── config.py        # settings from env vars / .env (AUTH_MODE, DB path, secrets)
-│   │   ├── db.py            # the ONLY database adapter: run a query, run a batch (sqlite3 now, D1 later)
+│   │   ├── db.py            # the ONLY database adapter: async all/first/run/batch (SQLite locally, D1 in the Worker)
 │   │   ├── repo.py          # every SQL query as a named function; goes through db.py only
 │   │   ├── schemas.py       # Pydantic request/response models
 │   │   ├── auth/
 │   │   │   ├── __init__.py  # current_user(): returns the logged-in user, using whichever mode is set
 │   │   │   ├── local.py     # email + password → signed cookie
-│   │   │   └── cf_access.py # stub for later: check the Cloudflare Access token, look up by email
+│   │   │   └── cf_access.py # Cloudflare Access: check the token against the team's keys, look up by email
 │   │   ├── services.py      # status transitions + auto-assign rules (read → decide → batch write)
 │   │   ├── seed.py          # fake data
-│   │   └── routers/         # auth, intake, orders, drivers, deliveries
-│   └── tests/               # pytest: transitions, auto-assign, permissions, races
+│   │   └── routers/         # auth, intake, manager, driver
+│   └── tests/               # pytest: transitions, auto-assign, permissions, races, Access (tests/sync.py runs async code)
 ├── frontend/                # Vite React app
 │   ├── package.json
 │   ├── vite.config.js       # dev proxy: /api → localhost:8000
@@ -220,6 +228,7 @@ cs-399-delivery-system/
 │   ├── vite.config.js       # dev server on :5174; proxy /api → localhost:8000
 │   └── src/
 │       └── App.jsx          # order form → POST /api/intake/orders (base URL = VITE_API_BASE_URL or '')
+├── docs/                    # plans/ (feature plans) and cloudflare-setup.md
 ├── README.md                # how to run + demo logins
 └── PLAN.md
 ```
@@ -235,7 +244,7 @@ cd storefront && npm run dev
 Terminal 1, the API on :8000:
 
 ```bash
-cd backend && uv run uvicorn app.main:app --reload
+cd backend && uv run uvicorn app.main:app --reload --app-dir src
 ```
 
 Terminal 2, the app on :5173:
@@ -275,41 +284,31 @@ cd backend && uv run pytest
    - check that the driver gets refilled, Jamal sees 1 under review, and requeueing it works
    - submit an order on the storefront and watch it appear on Jamal's dashboard or a driver's list
 
-## Future: Cloudflare deployment
+## Cloudflare deployment
 
-> **Not part of the MVP build.** This section records where the app is going, so the choices above line up with it.
+> **Live.** Steps, commands and names are in [docs/cloudflare-setup.md](docs/cloudflare-setup.md).
 
-### Where each piece would run
-
-| Piece | Cloudflare service | Notes |
+| Piece | Runs as | Address |
 |---|---|---|
-| Frontend | **Cloudflare Pages** | `npm run build` output (`frontend/dist`) is deployed as a static site. Set `VITE_API_BASE_URL` only if the API is on a different domain. |
-| Storefront | **Cloudflare Pages** (its own project) | Deployed on its own domain, e.g. `store.example.com`, with `VITE_API_BASE_URL` pointing at the API. Because it's on a different domain, the API must allow requests from the store's domain for `/api/intake/*` only (`INTAKE_ALLOWED_ORIGINS`). |
-| Backend API | **Cloudflare Workers (Python)** | FastAPI runs on Python Workers via their ASGI support. **Check the current status first:** Python Workers have been in beta, and only some packages are supported. If they're too limiting, port the API to a TypeScript Worker (e.g. Hono). The plain SQL in `repo.py` and the read → decide → write pattern carry over directly. |
-| Database | **Cloudflare D1** | SQLite-compatible. Create it with `wrangler d1 create`, then apply `backend/migrations/` with `wrangler d1 migrations apply`. `db.py` switches from `sqlite3` to the D1 connection the Worker provides (`env.DB`): one query becomes `prepare().bind().all()`, and one batch becomes `env.DB.batch([...])`. |
-| Login | **Cloudflare Access** (Zero Trust) | Access protects the site and the API; users sign in with a one-time email code or Google. Every request then includes a `Cf-Access-Jwt-Assertion` token. `auth/cf_access.py` checks that token against the team's public keys, reads the email, and looks up the manager or driver with that email. **Roles stay in our database**: Access proves *who* someone is, and the app decides *what they can do*. The intake path `/api/intake/*` needs a **Bypass** policy, because the store has no login. Alternatively, give the store an Access service token. |
-| Same domain | Workers route | Serve the frontend at `app.example.com/*` and the API at `app.example.com/api/*` so cookies and the Access token work without CORS. |
+| Frontend | Worker `routewise` serving `frontend/dist` (single-page-app fallback) | `routewise.mauriceneme.com` |
+| API | Python Worker `routewise-api` (FastAPI via `workers.asgi`), route `/api/*` on the same hostname, so no CORS for the app | `routewise.mauriceneme.com/api/*` |
+| Storefront | Worker `routewise-store` serving `storefront/dist` | `routewise-store.mauriceneme.com` (allowed for `/api/intake/*` through `INTAKE_ALLOWED_ORIGINS`) |
+| Database | D1 `routewise`, same `migrations/`, seeded with `python -m app.seed --sql --password --bcrypt-rounds 4` | |
+| Login | Local demo login (`AUTH_MODE=local`), with `SECRET_KEY` as a Worker secret | |
 
-### What the local build already does to make this easy
+### What was changed to make this work
 
-- **One database adapter (`db.py`):** only this file talks to SQLite, so moving to D1 changes one file.
-- **Plain `.sql` migrations:** D1 can apply them directly; there's no ORM schema to translate.
-- **Batch writes with conditional updates:** these match how D1 handles transactions.
-- **SQLite-compatible types only:** timestamps and true/false values are stored in forms D1 also uses.
-- **Users identified by email:** this is exactly what Cloudflare Access provides.
-- **Login behind one `current_user()` function:** setting `AUTH_MODE=cloudflare_access` replaces password login with Access. The routes and the frontend's `/api/auth/me` call don't change.
-- **Frontend and backend separate**, with a configurable API base URL: this matches Pages plus a Worker.
-- **A small set of pure-Python dependencies**, which fits Python Workers. Once Access handles login, password login and bcrypt aren't needed in production.
+- **Async everywhere.** The D1 binding in a Python Worker is async, so `db.py`, `repo.py`, `services.py`, the routers and auth are `async`. `db.py` has two backends with the same four calls, picked per request.
+- **`backend/src/` layout.** Wrangler bundles everything next to the entry file, so the code lives in `backend/src/` (a first deploy including `.venv` was refused for size). Run locally with `uvicorn app.main:app --app-dir src`.
+- **Startup work is skipped in the Worker.** Migrations and seeding only run locally; on D1 they are `wrangler` commands.
+- **Bcrypt cost 4 for the demo seed.** At cost 12 a login took 200 to 300 ms in the Worker; at cost 4 about 8 ms.
+- **Voice model.** Moonshine tiny fits the 25 MiB per-file limit, so no R2 bucket.
+- **Cloudflare Access** (`auth/cf_access.py`) verifies tokens (RS256, audience, issuer, expiry) and is covered by tests with a made-up key, but it has never run against a live Access application.
 
-### Migration checklist (for later)
+### Known limits
 
-1. Create the D1 database and apply the migrations; seed it with the real emails of the demo users.
-2. Write the D1 version of `db.py` and the Worker entry point (`wrangler.toml` with the `DB` connection).
-3. Fill in `auth/cf_access.py` and set `AUTH_MODE=cloudflare_access`, along with the Access team domain and app id.
-4. Deploy `frontend/dist` to Pages and set up the `/api/*` route to the Worker.
-5. Deploy `storefront/dist` to its own Pages project. Set `VITE_API_BASE_URL` for it, and add its domain to `INTAKE_ALLOWED_ORIGINS`.
-6. Create an Access application and add a policy that allows the invited emails, plus a Bypass policy (or a service token) for `/api/intake/*`.
-7. Repeat the end-to-end run-through on the live URLs.
+- Moonshine tiny is less accurate than Whisper base.en, especially in noise; re-check with real recordings.
+- Anyone with the URL can sign in as any demo account. The data is fake. Reset it with the commands in the setup doc.
 
 ## Feature plans
 
@@ -317,9 +316,9 @@ One file per feature in `docs/plans/`. A feature plan links back here for shared
 
 | Feature | Status | Plan |
 |---|---|---|
-| Voice message for failed deliveries | Draft, not built | [docs/plans/voice-message.md](docs/plans/voice-message.md) |
+| Voice message for failed deliveries | Built (steps 0 to 5); hand checks with a real microphone still to do | [docs/plans/voice-message.md](docs/plans/voice-message.md) |
 
 ## Still open
 
-1. **Audience size:** this matters once the app is deployed. With 4 drivers, several guests would share each driver login. The number of drivers can be changed in the seed data whenever we need.
-2. **Passwords (local only):** planned as one shared demo password for every account, unless you want a different password per user. On Cloudflare this goes away, because Access handles sign-in.
+1. **Audience size:** this matters once the app is deployed. With 4 drivers, several guests would share each driver login, and on Cloudflare each invited email must be added to Access. The number of drivers can be changed in the seed data whenever we need.
+2. **Passwords (local only):** one shared demo password for every account. On Cloudflare this goes away, because Access handles sign-in.

@@ -1,4 +1,4 @@
-# Dispatch: package tracking MVP
+# Routewise: package tracking MVP
 
 Orders arrive from a store website, get assigned to a free driver automatically, and move through
 `pending → assigned → out-for-delivery → completed` (or `under-review` when a delivery fails).
@@ -15,7 +15,7 @@ Jamal, the manager, can step in at any point. The full design and the reasons be
 You need [uv](https://docs.astral.sh/uv/) (Python 3.13) and Node.js. Use three terminals.
 
 ```bash
-cd backend && uv sync && uv run uvicorn app.main:app --reload
+cd backend && uv sync && uv run uvicorn app.main:app --reload --app-dir src
 ```
 
 ```bash
@@ -65,7 +65,7 @@ The model and the runtime files go into `frontend/public/models/` and `frontend/
 **Good to know**
 - Chrome is the target browser. The microphone only works on `localhost` or an `https` address.
 - If the model hasn't been downloaded, or the browser can't record, the Record button simply doesn't appear and typing works as before.
-- The model is set in `frontend/voice-model.json` (currently Whisper base.en). To switch, change `modelId` there and run `npm run fetch-model`.
+- The model is set in `frontend/voice-model.json` (currently Moonshine tiny, the largest model that fits Cloudflare Pages' 25 MiB per-file limit). To switch, change `modelId` there and run `npm run fetch-model`.
 - To compare models with your own voice, run `npm run dev` and open http://localhost:5173/voice-lab (development only). Add audio files, or record clips, type what was said, and run. Fetch the other candidates first with `npm run fetch-model -- --model onnx-community/moonshine-base-ONNX` (also `onnx-community/whisper-tiny.en` and `onnx-community/moonshine-tiny-ONNX`).
 - `npm run build` copies everything in `frontend/public/` into `frontend/dist/`, so before building for a release keep only the model you use in `frontend/public/models/`.
 
@@ -99,6 +99,6 @@ this anywhere other than your laptop. The two web apps have optional `.env.local
 
 ## Deploying later
 
-The plan to move to Cloudflare (Pages, D1 and Access) is in [PLAN.md](PLAN.md#future-cloudflare-deployment).
-The code is already arranged for it: all database access goes through `backend/app/db.py`, the schema is plain SQL in
-`backend/migrations/`, and login is behind one switch in `backend/app/auth/`.
+Deploying to Cloudflare (Pages, a Python Worker, D1 and Access) at routewise.mauriceneme.com: see [docs/cloudflare-setup.md](docs/cloudflare-setup.md) and [PLAN.md](PLAN.md#cloudflare-deployment).
+The code is already arranged for it: all database access goes through `backend/src/app/db.py`, the schema is plain SQL in
+`backend/migrations/`, and login is behind one switch in `backend/src/app/auth/`.

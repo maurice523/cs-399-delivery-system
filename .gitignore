@@ -30,3 +30,9 @@ dist/
 # Voice-message models and ONNX runtime files (downloaded by npm run fetch-model)
 frontend/public/models/
 frontend/public/ort/
+
+# Python Workers build output (made by pywrangler)
+python_modules/
+.venv-workers/
+backend/pylock.toml
+backend/seed.sql

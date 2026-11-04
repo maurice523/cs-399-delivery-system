@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta, timezone
 
 import jwt
@@ -5,7 +6,7 @@ import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from app import repo
+from tests.sync import repo, sync_db
 from app.auth import User, current_user, local, require_driver, require_manager
 from app.config import settings
 from app.db import get_db
@@ -146,7 +147,7 @@ def test_a_good_hand_made_token_works(client):
 def test_removing_a_user_ends_their_session(client, db):
     log_in(client, DRIVER)
     assert client.get("/api/auth/me").status_code == 200
-    db.batch(repo.delete_everything())
+    sync_db(db).batch(repo.delete_everything())
     assert client.get("/api/auth/me").status_code == 401
 
 
@@ -188,11 +189,80 @@ def test_password_login_is_off_in_cloudflare_mode(client, monkeypatch):
     assert client.post("/api/auth/logout").status_code == 404
 
 
-def test_cloudflare_mode_refuses_everything_until_it_is_built(client, monkeypatch):
-    log_in(client)  # a valid local cookie must not get anyone in
+# --- Cloudflare Access ---------------------------------------------------------------
+
+TEAM = "routewise-test.cloudflareaccess.com"
+AUD = "test-aud-tag"
+
+
+@pytest.fixture
+def access(client, monkeypatch):
+    """Cloudflare Access mode, with a made-up signing key standing in for the team's."""
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    from app.auth import cf_access
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
+    jwk.update(kid="test-key", alg="RS256", use="sig")
+
+    async def fake_fetch_keys(team_domain):
+        return [jwk]
+
     monkeypatch.setattr(settings, "auth_mode", "cloudflare_access")
-    assert client.get("/api/auth/me").status_code == 501
-    assert client.get("/manager-only").status_code == 501
+    monkeypatch.setattr(settings, "cf_access_team_domain", TEAM)
+    monkeypatch.setattr(settings, "cf_access_aud", AUD)
+    monkeypatch.setattr(cf_access, "fetch_keys", fake_fetch_keys)
+    monkeypatch.setitem(cf_access._cache, "keys", None)
+
+    def token(email="jamal@demo.test", aud=AUD, issuer=f"https://{TEAM}", expires_in=300, signing_key=key, kid="test-key"):
+        claims = {"email": email, "aud": [aud], "iss": issuer, "exp": datetime.now(timezone.utc) + timedelta(seconds=expires_in)}
+        return jwt.encode(claims, signing_key, algorithm="RS256", headers={"kid": kid})
+
+    client.access_token = token
+    return client
+
+
+def with_token(client, token):
+    return client.get("/api/auth/me", headers={"Cf-Access-Jwt-Assertion": token} if token else {})
+
+
+def test_access_signs_in_a_known_email(access):
+    response = with_token(access, access.access_token())
+    assert response.status_code == 200
+    assert response.json()["role"] == "manager"
+    assert with_token(access, access.access_token("DRIVER1@demo.test")).json()["role"] == "driver"
+
+
+def test_access_refuses_a_request_without_a_token(access):
+    assert with_token(access, None).status_code == 401
+    assert with_token(access, "not-a-token").status_code == 401
+
+
+def test_access_refuses_an_email_that_is_not_a_user(access):
+    assert with_token(access, access.access_token("stranger@example.com")).status_code == 403
+
+
+def test_access_refuses_a_bad_token(access):
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    other_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    assert with_token(access, access.access_token(aud="someone-else")).status_code == 401
+    assert with_token(access, access.access_token(issuer="https://evil.example.com")).status_code == 401
+    assert with_token(access, access.access_token(expires_in=-10)).status_code == 401
+    assert with_token(access, access.access_token(signing_key=other_key)).status_code == 401  # not signed by the team
+    assert with_token(access, access.access_token(kid="unknown-key")).status_code == 401
+
+
+def test_access_ignores_a_local_cookie(access):
+    access.cookies.set("session", local.create_token(User(role="manager", id=1, name="J", email="jamal@demo.test")))
+    assert with_token(access, None).status_code == 401
+
+
+def test_access_roles_still_come_from_our_database(access):
+    headers = {"Cf-Access-Jwt-Assertion": access.access_token("driver1@demo.test")}
+    assert access.get("/manager-only", headers=headers).status_code == 403
+    assert access.get("/driver-only", headers=headers).status_code == 200
 
 
 def test_local_helpers_agree_on_passwords():

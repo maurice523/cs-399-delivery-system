@@ -1,4 +1,4 @@
-from app import repo, services
+from tests.sync import repo, services, sync_db
 from app.services import plan_auto_assignments
 
 

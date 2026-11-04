@@ -6,9 +6,11 @@ nothing is saved and we either re-plan or report a conflict.
 """
 
 import secrets
+from datetime import datetime, timedelta, timezone
 
 from app import repo
-from app.db import ConflictError, Database, now_iso
+from app.db import ConflictError, Database, Stmt, now_iso, to_iso
+from app.demo_orders import DEMO_ORDERS
 
 TRACKING_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L
 AUTO_ASSIGN_ATTEMPTS = 3
@@ -48,15 +50,15 @@ def plan_auto_assignments(pending: list[dict], drivers: list[dict]) -> list[tupl
     return pairs
 
 
-def auto_assign(db: Database) -> int:
+async def auto_assign(db: Database) -> int:
     """Assign as many pending orders as free drivers can take. Returns how many."""
     for _ in range(AUTO_ASSIGN_ATTEMPTS):
-        pairs = plan_auto_assignments(repo.pending_orders(db), repo.drivers_with_load(db))
+        pairs = plan_auto_assignments(await repo.pending_orders(db), await repo.drivers_with_load(db))
         if not pairs:
             return 0
         now = now_iso()
         try:
-            db.batch([stmt for order_id, driver_id in pairs for stmt in repo.auto_assign(order_id, driver_id, now)])
+            await db.batch([stmt for order_id, driver_id in pairs for stmt in repo.auto_assign(order_id, driver_id, now)])
             return len(pairs)
         except ConflictError:
             continue  # someone changed orders or drivers since we read them; plan again
@@ -71,21 +73,21 @@ def auto_assign(db: Database) -> int:
 # caller gets ConflictError. Errors: NotFoundError -> 404, ConflictError -> 409.
 
 
-def _order(db: Database, order_id: int) -> dict:
-    order = repo.get_order(db, order_id)
+async def _order(db: Database, order_id: int) -> dict:
+    order = await repo.get_order(db, order_id)
     if order is None:
         raise NotFoundError(f"order {order_id} not found")
     return order
 
 
-def _driver(db: Database, driver_id: int) -> dict:
-    driver = repo.get_driver_with_load(db, driver_id)
+async def _driver(db: Database, driver_id: int) -> dict:
+    driver = await repo.get_driver_with_load(db, driver_id)
     if driver is None:
         raise NotFoundError(f"driver {driver_id} not found")
     return driver
 
 
-def create_order(db: Database, fields: dict) -> dict:
+async def create_order(db: Database, fields: dict) -> dict:
     """Store a new pending order (the store's intake), then auto-assign.
 
     `fields` holds the six customer fields; tracking number and status are ours.
@@ -93,24 +95,24 @@ def create_order(db: Database, fields: dict) -> dict:
     for _ in range(TRACKING_ATTEMPTS):
         order = {**fields, "tracking_number": new_tracking_number()}
         try:
-            result = db.batch([repo.insert_order(order, now_iso())])[0]
+            result = (await db.batch([repo.insert_order(order, now_iso())]))[0]
             break
         except ConflictError as exc:
             if "orders.tracking_number" not in str(exc):
                 raise
     else:
         raise ConflictError("could not create a unique tracking number; try again")
-    auto_assign(db)
-    return repo.get_order(db, result.last_row_id)
+    await auto_assign(db)
+    return await repo.get_order(db, result.last_row_id)
 
 
-def assign_order(db: Database, order_id: int, driver_id: int) -> dict:
+async def assign_order(db: Database, order_id: int, driver_id: int) -> dict:
     """Manager: give a pending order to a driver, or move an assigned order to another one."""
-    order = _order(db, order_id)
-    driver = _driver(db, driver_id)
+    order = await _order(db, order_id)
+    driver = await _driver(db, driver_id)
     if order["status"] not in ("pending", "assigned"):
         raise ConflictError(f"order is {order['status']}; only pending or assigned orders can be assigned")
-    current = repo.active_assignment(db, order_id) if order["status"] == "assigned" else None
+    current = await repo.active_assignment(db, order_id) if order["status"] == "assigned" else None
     if current and current["driver_id"] == driver_id:
         raise ConflictError("order is already assigned to that driver")
     if driver["out_count"] > 0:
@@ -124,55 +126,55 @@ def assign_order(db: Database, order_id: int, driver_id: int) -> dict:
         stmts += [repo.require_assigned_to(order_id, current["driver_id"]), repo.end_assignment(order_id)]
     stmts.append(repo.add_assignment(order_id, driver_id, "manager", now))
     stmts.append(repo.touch_order(order_id, now) if current else repo.set_order_status(order_id, "assigned", now))
-    db.batch(stmts)
+    await db.batch(stmts)
 
     if current:
-        auto_assign(db)  # the previous driver has a free slot now
-    return repo.get_order(db, order_id)
+        await auto_assign(db)  # the previous driver has a free slot now
+    return await repo.get_order(db, order_id)
 
 
-def unassign_order(db: Database, order_id: int) -> dict:
+async def unassign_order(db: Database, order_id: int) -> dict:
     """Manager: take an assigned order back to pending.
 
     This does not run auto-assign: the manager is holding the order. It stays
     pending until Jamal assigns it, presses "Auto-assign", or a later event
     (new order, driver finishing a run) picks it up as the oldest pending order.
     """
-    order = _order(db, order_id)
+    order = await _order(db, order_id)
     if order["status"] != "assigned":
         raise ConflictError(f"order is {order['status']}; only assigned orders can be unassigned")
     now = now_iso()
-    db.batch(
+    await db.batch(
         [
             repo.require_order_status(order_id, "assigned"),
             repo.end_assignment(order_id),
             repo.set_order_status(order_id, "pending", now),
         ]
     )
-    return repo.get_order(db, order_id)
+    return await repo.get_order(db, order_id)
 
 
-def requeue_order(db: Database, order_id: int) -> dict:
+async def requeue_order(db: Database, order_id: int) -> dict:
     """Manager: send an under-review order back to pending, then auto-assign."""
-    order = _order(db, order_id)
+    order = await _order(db, order_id)
     if order["status"] != "under-review":
         raise ConflictError(f"order is {order['status']}; only under-review orders can be returned to pending")
-    db.batch(
+    await db.batch(
         [
             repo.require_order_status(order_id, "under-review"),
             repo.set_order_status(order_id, "pending", now_iso()),
         ]
     )
-    auto_assign(db)
-    return repo.get_order(db, order_id)
+    await auto_assign(db)
+    return await repo.get_order(db, order_id)
 
 
-def start_delivery(db: Database, driver_id: int) -> list[dict]:
+async def start_delivery(db: Database, driver_id: int) -> list[dict]:
     """Driver: take every assigned order out for delivery. Returns the open deliveries."""
-    driver = _driver(db, driver_id)
+    driver = await _driver(db, driver_id)
     if driver["out_count"] > 0:
         raise ConflictError("driver is already out on a delivery")
-    waiting = repo.driver_assigned_orders(db, driver_id)
+    waiting = await repo.driver_assigned_orders(db, driver_id)
     if not waiting:
         raise ConflictError("driver has no assigned orders to deliver")
 
@@ -181,17 +183,17 @@ def start_delivery(db: Database, driver_id: int) -> list[dict]:
     for row in waiting:
         stmts.append(repo.start_delivery(row["assigned_order_id"], row["order_id"], driver_id, now))
         stmts.append(repo.set_order_status(row["order_id"], "out-for-delivery", now))
-    db.batch(stmts)
-    return repo.open_deliveries(db, driver_id)
+    await db.batch(stmts)
+    return await repo.open_deliveries(db, driver_id)
 
 
-def report_result(db: Database, driver_id: int, delivery_id: int, success: bool, reason: str | None = None) -> dict:
+async def report_result(db: Database, driver_id: int, delivery_id: int, success: bool, reason: str | None = None) -> dict:
     """Driver: report one delivery. Success completes the order; failure sends it to review.
 
     Once the driver has reported everything they have out, they are free again,
     so auto-assign runs and tops them back up.
     """
-    delivery = repo.get_delivery(db, delivery_id)
+    delivery = await repo.get_delivery(db, delivery_id)
     if delivery is None or delivery["driver_id"] != driver_id:
         raise NotFoundError(f"delivery {delivery_id} not found")  # same answer for someone else's delivery
     if delivery["finished_at"] is not None:
@@ -199,7 +201,7 @@ def report_result(db: Database, driver_id: int, delivery_id: int, success: bool,
 
     now = now_iso()
     reason = (reason or "").strip() or None
-    db.batch(
+    await db.batch(
         [
             repo.require_open_delivery(delivery_id),
             repo.finish_delivery(delivery_id, "success" if success else "failed", None if success else reason, now),
@@ -207,5 +209,29 @@ def report_result(db: Database, driver_id: int, delivery_id: int, success: bool,
             repo.set_order_status(delivery["order_id"], "completed" if success else "under-review", now),
         ]
     )
-    auto_assign(db)
-    return repo.get_order(db, delivery["order_id"])
+    await auto_assign(db)
+    return await repo.get_order(db, delivery["order_id"])
+
+
+# --- Demo data ------------------------------------------------------------------
+
+
+def demo_order_stmts() -> list[Stmt]:
+    """Insert statements for the 20 demo orders, arriving over the last three hours, oldest first."""
+    first_arrival = datetime.now(timezone.utc) - timedelta(hours=3)
+    stmts = []
+    for demo in DEMO_ORDERS:
+        created_at = to_iso(first_arrival + timedelta(minutes=demo["minutes_after_first"]))
+        stmts.append(repo.insert_order({**demo, "created_at": created_at}, created_at))
+    return stmts
+
+
+async def reset_demo_orders(db: Database) -> dict:
+    """Manager: throw away every order and delivery and start again with the demo orders.
+
+    Drivers and the manager are kept, so nobody is signed out. All in one batch, then
+    auto-assign, which gives 12 assigned and 8 pending with four free drivers.
+    """
+    await db.batch(repo.delete_all_orders() + demo_order_stmts())
+    await auto_assign(db)
+    return {"orders": len(DEMO_ORDERS), "counts": await repo.count_orders_by_status(db)}

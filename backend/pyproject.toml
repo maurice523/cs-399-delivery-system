@@ -4,21 +4,25 @@ version = "0.1.0"
 description = "Package tracking MVP API"
 readme = "README.md"
 requires-python = ">=3.13"
+# Only what the Cloudflare Worker needs: pywrangler bundles exactly this list.
 dependencies = [
-    "bcrypt>=5.0.0",
-    "faker>=40.44.0",
     "fastapi>=0.162.0",
     "pydantic-settings>=2.16.2",
-    "pyjwt>=2.15.1",
-    "uvicorn>=0.54.0",
+    "pyjwt[crypto]>=2.15.1",
+    "bcrypt>=5.0.0",  # local-style login on Cloudflare
 ]
 
 [dependency-groups]
+# Everything else is for running locally (uv sync installs this group by default).
 dev = [
+    "faker>=40.44.0",
+    "uvicorn>=0.54.0",
+    "workers-py>=1.17.9",
+    "workers-runtime-sdk>=1.9.5",
     "httpx>=0.28.1",
     "pytest>=9.2.0",
 ]
 
 [tool.pytest.ini_options]
-pythonpath = ["."]
+pythonpath = ["src"]
 testpaths = ["tests"]

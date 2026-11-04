@@ -1,6 +1,6 @@
-from app import repo
+from tests.sync import repo, sync_db
 from app.auth.local import verify_password
-from app.seed import reset, seed_if_empty
+from tests.sync import seed_module
 from tests.conftest import TEST_PASSWORD
 
 
@@ -29,13 +29,13 @@ def test_demo_users_can_be_found_by_email(db):
 
 
 def test_seed_if_empty_does_not_seed_twice(db):
-    assert seed_if_empty(db, TEST_PASSWORD) is False
+    assert seed_module.seed_if_empty(db, TEST_PASSWORD) is False
     assert len(repo.list_orders(db)) == 20
 
 
 def test_reset_gives_the_same_data(db):
     before = [(o["tracking_number"], o["customer_name"]) for o in repo.list_orders(db)]
-    reset(db, TEST_PASSWORD)
+    seed_module.reset(db, TEST_PASSWORD)
     after = [(o["tracking_number"], o["customer_name"]) for o in repo.list_orders(db)]
     assert after == before
     assert repo.count_orders_by_status(db) == {"assigned": 12, "pending": 8}

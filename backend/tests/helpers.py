@@ -1,4 +1,4 @@
-from app import repo, services
+from tests.sync import repo, services, sync_db
 
 
 def order_fields(**overrides) -> dict:

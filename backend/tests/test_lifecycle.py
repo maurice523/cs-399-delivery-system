@@ -6,7 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from app import repo, services
+from app import repo as real_repo
+from tests.sync import repo, services, sync_db
 from app.db import ConflictError
 from tests.helpers import driver_of, order_fields, order_in_state
 
@@ -129,7 +130,7 @@ def test_assign_to_a_driver_out_on_delivery_is_refused(fleet_db):
 def test_reassign_moves_the_order_and_keeps_the_history(fleet_db):
     order = order_in_state(fleet_db, "assigned")
     services.assign_order(fleet_db, order["id"], 3)
-    rows = fleet_db.all("SELECT driver_id, assigned_by, is_active FROM assigned_orders WHERE order_id = ? ORDER BY id", (order["id"],))
+    rows = sync_db(fleet_db).all("SELECT driver_id, assigned_by, is_active FROM assigned_orders WHERE order_id = ? ORDER BY id", (order["id"],))
     assert [(r["driver_id"], r["assigned_by"], r["is_active"]) for r in rows] == [(1, "auto", 0), (3, "manager", 1)]
 
 
@@ -257,8 +258,17 @@ def test_a_failed_order_goes_back_through_the_cycle(db):
         services.report_result(db, 1, d["id"], success=True)
     assert status_of(db, order_id) == "assigned"
     # The failed attempt stays in the history.
-    attempts = db.all("SELECT outcome FROM deliveries WHERE order_id = ? ORDER BY id", (order_id,))
+    attempts = sync_db(db).all("SELECT outcome FROM deliveries WHERE order_id = ? ORDER BY id", (order_id,))
     assert [a["outcome"] for a in attempts] == ["failed"]
+
+
+def _returns(value):
+    """An async stand-in for a repo read that always answers with `value` (a stale read)."""
+
+    async def read(db, *args):
+        return value
+
+    return read
 
 
 # --- Two things at once --------------------------------------------------------------
@@ -268,7 +278,7 @@ def test_assign_with_a_stale_read_is_refused_by_the_database(fleet_db, monkeypat
     order = order_in_state(fleet_db, "pending")
     stale = dict(order)  # we think it is still pending...
     services.assign_order(fleet_db, order["id"], 2)  # ...but someone else just assigned it
-    monkeypatch.setattr(repo, "get_order", lambda db, order_id: stale)
+    monkeypatch.setattr(real_repo, "get_order", _returns(stale))
     with pytest.raises(ConflictError):
         services.assign_order(fleet_db, order["id"], 3)
     assert driver_of(fleet_db, order["id"]) == 2
@@ -278,7 +288,7 @@ def test_report_with_a_stale_read_is_refused_by_the_database(db, monkeypatch):
     delivery = services.start_delivery(db, 1)[0]
     stale = dict(delivery)  # we think it is still open...
     services.report_result(db, 1, delivery["id"], success=True)  # ...but a double click already finished it
-    monkeypatch.setattr(repo, "get_delivery", lambda db, delivery_id: stale)
+    monkeypatch.setattr(real_repo, "get_delivery", _returns(stale))
     with pytest.raises(ConflictError):
         services.report_result(db, 1, delivery["id"], success=False)
     assert status_of(db, delivery["order_id"]) == "completed"
@@ -288,8 +298,8 @@ def test_start_with_a_stale_read_does_not_double_start(db, monkeypatch):
     stale_driver = repo.get_driver_with_load(db, 1)
     stale_waiting = repo.driver_assigned_orders(db, 1)
     services.start_delivery(db, 1)
-    monkeypatch.setattr(repo, "get_driver_with_load", lambda db, driver_id: stale_driver)
-    monkeypatch.setattr(repo, "driver_assigned_orders", lambda db, driver_id: stale_waiting)
+    monkeypatch.setattr(real_repo, "get_driver_with_load", _returns(stale_driver))
+    monkeypatch.setattr(real_repo, "driver_assigned_orders", _returns(stale_waiting))
     with pytest.raises(ConflictError):
         services.start_delivery(db, 1)
     assert len(repo.open_deliveries(db, 1)) == 3

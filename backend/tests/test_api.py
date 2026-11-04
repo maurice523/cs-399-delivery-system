@@ -2,7 +2,7 @@
 
 import pytest
 
-from app import repo, services
+from tests.sync import repo, services, sync_db
 from app.config import settings
 from tests.conftest import TEST_PASSWORD
 from tests.helpers import order_fields
@@ -11,6 +11,7 @@ MANAGER_ROUTES = [
     ("get", "/api/orders"),
     ("get", "/api/drivers"),
     ("post", "/api/orders/auto-assign"),
+    ("post", "/api/orders/reset-demo"),
     ("post", "/api/orders/1/assign"),
     ("post", "/api/orders/1/unassign"),
     ("post", "/api/orders/1/requeue"),
@@ -287,3 +288,31 @@ def test_database_refusals_show_a_generic_message(client, db, monkeypatch):
     response = client.post(f"/api/orders/{pending['id']}/assign", json={"driver_id": 1})
     assert response.status_code == 409
     assert "constraint" not in response.text.lower() and "trigger" not in response.text.lower()
+
+
+# --- Reset the demo data -------------------------------------------------------------
+
+
+def test_reset_demo_puts_the_starting_orders_back(client, db):
+    # Make a mess: a driver starts and fails a delivery, and the store sends one more order.
+    log_in(client, "driver1@demo.test")
+    deliveries = client.post("/api/me/start-delivery").json()["out_for_delivery"]
+    client.post(f"/api/deliveries/{deliveries[0]['delivery_id']}/result", json={"success": False, "reason": "x"})
+    intake(client)
+    client.cookies.clear()
+
+    log_in(client, "jamal@demo.test")
+    response = client.post("/api/orders/reset-demo")
+    assert response.status_code == 200
+    assert response.json() == {"orders": 20, "counts": {"assigned": 12, "pending": 8}}
+    assert repo.count_orders_by_status(db) == {"assigned": 12, "pending": 8}
+    assert len(repo.drivers_with_load(db)) == 4  # people are kept
+    assert sync_db(db).first("SELECT COUNT(*) AS n FROM deliveries")["n"] == 0
+
+
+def test_reset_demo_is_the_same_every_time(client, db):
+    log_in(client, "jamal@demo.test")
+    before = [(o["tracking_number"], o["customer_name"]) for o in repo.list_orders(db)]
+    client.post("/api/orders/reset-demo")
+    client.post("/api/orders/reset-demo")
+    assert [(o["tracking_number"], o["customer_name"]) for o in repo.list_orders(db)] == before

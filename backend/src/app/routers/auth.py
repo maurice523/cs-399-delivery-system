@@ -15,8 +15,8 @@ def local_login_only() -> None:
 
 
 @router.post("/login", response_model=UserOut, dependencies=[Depends(local_login_only)])
-def login(body: LoginRequest, response: Response, db: Database = Depends(get_db)):
-    user = local.authenticate(db, body.email, body.password)
+async def login(body: LoginRequest, response: Response, db: Database = Depends(get_db)):
+    user = await local.authenticate(db, body.email, body.password)
     if user is None:
         raise HTTPException(status_code=401, detail="Wrong email or password")
     local.set_session_cookie(response, user)

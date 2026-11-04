@@ -1,10 +1,12 @@
 """The only module that talks to the database.
 
-The rest of the app uses four calls: all / first / run / batch. They mirror
-Cloudflare D1 (prepare().all(), .first(), .run(), db.batch([...])), so moving
-to D1 later means rewriting this file and nothing else.
+The rest of the app uses four awaitable calls: all / first / run / batch. They
+mirror Cloudflare D1 (prepare().run(), .first(), db.batch([...])). Two
+backends sit behind them: SQLite for local development and tests, and D1 inside
+the Cloudflare Worker. get_db() picks one per request.
 """
 
+import asyncio
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
@@ -12,9 +14,11 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
+from fastapi import Request
+
 from app.config import settings
 
-MIGRATIONS_DIR = Path(__file__).resolve().parent.parent / "migrations"
+MIGRATIONS_DIR = Path(__file__).resolve().parent.parent.parent / "migrations"  # backend/migrations
 
 
 class ConflictError(Exception):
@@ -50,6 +54,8 @@ def to_iso(moment: datetime) -> str:
 
 
 class Database:
+    """Local SQLite. Every method is awaitable, like the D1 backend."""
+
     def __init__(self, path: str | Path):
         self.path = str(path)
 
@@ -60,20 +66,11 @@ class Database:
         conn.execute("PRAGMA foreign_keys = ON")
         return conn
 
-    def all(self, sql: str, params: tuple = ()) -> list[dict]:
+    def _all(self, sql: str, params: tuple) -> list[dict]:
         with closing(self._connect()) as conn:
             return [dict(row) for row in conn.execute(sql, params)]
 
-    def first(self, sql: str, params: tuple = ()) -> dict | None:
-        with closing(self._connect()) as conn:
-            row = conn.execute(sql, params).fetchone()
-            return dict(row) if row else None
-
-    def run(self, sql: str, params: tuple = ()) -> Result:
-        return self.batch([Stmt(sql, params)])[0]
-
-    def batch(self, stmts: list[Stmt]) -> list[Result]:
-        """Run statements in order, all or nothing (like D1's batch)."""
+    def _batch(self, stmts: list[Stmt]) -> list[Result]:
         with closing(self._connect()) as conn:
             try:
                 conn.execute("BEGIN IMMEDIATE")
@@ -90,6 +87,20 @@ class Database:
                 if conn.in_transaction:
                     conn.execute("ROLLBACK")
                 raise
+
+    async def all(self, sql: str, params: tuple = ()) -> list[dict]:
+        return await asyncio.to_thread(self._all, sql, params)
+
+    async def first(self, sql: str, params: tuple = ()) -> dict | None:
+        rows = await self.all(sql, params)
+        return rows[0] if rows else None
+
+    async def run(self, sql: str, params: tuple = ()) -> Result:
+        return (await self.batch([Stmt(sql, params)]))[0]
+
+    async def batch(self, stmts: list[Stmt]) -> list[Result]:
+        """Run statements in order, all or nothing (like D1's batch)."""
+        return await asyncio.to_thread(self._batch, stmts)
 
     def migrate(self) -> list[str]:
         """Apply migrations/*.sql not applied yet. Tracks them in d1_migrations,
@@ -121,6 +132,59 @@ class Database:
         return applied_now
 
 
+class D1Database:
+    """Cloudflare D1, used inside the Worker. `binding` is env.DB for this request."""
+
+    def __init__(self, binding):
+        self.binding = binding
+
+    def _prepare(self, stmt: Stmt):
+        prepared = self.binding.prepare(stmt.sql)
+        return prepared.bind(*stmt.params) if stmt.params else prepared
+
+    @staticmethod
+    def _rows(result) -> list[dict]:
+        rows = result.results
+        rows = rows.to_py() if hasattr(rows, "to_py") else rows
+        return [dict(row) for row in rows]
+
+    async def all(self, sql: str, params: tuple = ()) -> list[dict]:
+        try:
+            return self._rows(await self._prepare(Stmt(sql, params)).run())
+        except Exception as exc:
+            raise _translate(exc) from exc
+
+    async def first(self, sql: str, params: tuple = ()) -> dict | None:
+        rows = await self.all(sql, params)
+        return rows[0] if rows else None
+
+    async def run(self, sql: str, params: tuple = ()) -> Result:
+        return (await self.batch([Stmt(sql, params)]))[0]
+
+    async def batch(self, stmts: list[Stmt]) -> list[Result]:
+        """D1 runs a batch as one transaction: if a statement fails, none are saved."""
+        try:
+            raw = await self.binding.batch([self._prepare(stmt) for stmt in stmts])
+        except Exception as exc:
+            raise _translate(exc) from exc
+        return [Result(int(r.meta.changes), r.meta.last_row_id) for r in raw]
+
+
+def _translate(exc: Exception) -> Exception:
+    """A failed constraint, trigger or guard means the data changed under us."""
+    if "SQLITE_CONSTRAINT" in str(exc):
+        return DatabaseConflict(str(exc))
+    return exc
+
+
 @lru_cache
-def get_db() -> Database:
+def local_db() -> Database:
     return Database(settings.database_path)
+
+
+def get_db(request: Request) -> Database | D1Database:
+    """The database for this request: D1 inside the Worker, SQLite otherwise."""
+    env = request.scope.get("env")
+    if env is not None and getattr(env, "DB", None) is not None:
+        return D1Database(env.DB)
+    return local_db()

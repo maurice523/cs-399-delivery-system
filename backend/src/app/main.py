@@ -4,10 +4,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
-from app.config import DEFAULT_SECRET_KEY, settings
-from app.db import ConflictError, DatabaseConflict, get_db
+from app.config import DEFAULT_SECRET_KEY, IN_WORKER, apply_worker_env, settings
+from app.db import ConflictError, DatabaseConflict, local_db
 from app.routers import auth, driver, intake, manager
-from app.seed import seed_if_empty
 from app.services import NotFoundError
 
 log = logging.getLogger("uvicorn.error")
@@ -15,16 +14,26 @@ log = logging.getLogger("uvicorn.error")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    db = get_db()
-    db.migrate()
-    if settings.seed_on_empty:
-        seed_if_empty(db, settings.demo_password)
-    if settings.secret_key == DEFAULT_SECRET_KEY:
+    if not IN_WORKER:  # on Cloudflare, migrations and seeding are run with wrangler instead
+        from app.seed import seed_if_empty
+
+        db = local_db()
+        db.migrate()
+        if settings.seed_on_empty:
+            await seed_if_empty(db, settings.demo_password)
+    if not IN_WORKER and settings.auth_mode == "local" and settings.secret_key == DEFAULT_SECRET_KEY:
         log.warning("SECRET_KEY is the built-in dev value; set your own before deploying.")
     yield
 
 
-app = FastAPI(title="Package Tracking MVP", lifespan=lifespan)
+app = FastAPI(
+    title="Routewise",
+    lifespan=lifespan,
+    # Under /api so they are reachable on Cloudflare, where only /api/* goes to the API Worker.
+    docs_url="/api/docs",
+    redoc_url="/api/redoc",
+    openapi_url="/api/openapi.json",
+)
 app.include_router(auth.router)
 app.include_router(intake.router)
 app.include_router(manager.router)
@@ -43,6 +52,15 @@ async def conflict(request: Request, exc: ConflictError):
     else:
         detail = str(exc)
     return JSONResponse({"detail": detail}, status_code=409)
+
+
+@app.middleware("http")
+async def worker_env(request: Request, call_next):
+    """In the Worker, read settings from its vars and secrets on each request."""
+    env = request.scope.get("env")
+    if env is not None:
+        apply_worker_env(env)
+    return await call_next(request)
 
 
 @app.middleware("http")

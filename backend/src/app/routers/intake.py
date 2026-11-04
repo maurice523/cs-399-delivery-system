@@ -18,6 +18,6 @@ def check_intake_key(x_intake_key: str | None = Header(default=None)) -> None:
 
 
 @router.post("/orders", status_code=201, response_model=IntakeOut, dependencies=[Depends(check_intake_key)])
-def create_order(body: IntakeOrderIn, db: Database = Depends(get_db)):
+async def create_order(body: IntakeOrderIn, db: Database = Depends(get_db)):
     """The only way an order gets created: saved as pending, then auto-assigned."""
-    return services.create_order(db, body.model_dump())
+    return await services.create_order(db, body.model_dump())

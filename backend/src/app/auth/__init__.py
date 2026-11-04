@@ -14,10 +14,10 @@ from app.db import Database, get_db
 __all__ = ["User", "current_user", "require_manager", "require_driver"]
 
 
-def current_user(request: Request, db: Database = Depends(get_db)) -> User:
+async def current_user(request: Request, db: Database = Depends(get_db)) -> User:
     if settings.auth_mode == "cloudflare_access":
-        return cf_access.user_from_request(request, db)
-    return local.user_from_request(request, db)
+        return await cf_access.user_from_request(request, db)
+    return await local.user_from_request(request, db)
 
 
 def require_manager(user: User = Depends(current_user)) -> User:

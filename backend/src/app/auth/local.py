@@ -6,7 +6,6 @@ request looks the user up again, so removing a user ends their session.
 
 from datetime import datetime, timedelta, timezone
 
-import bcrypt
 import jwt
 from fastapi import HTTPException, Request, Response
 
@@ -24,17 +23,21 @@ _DUMMY_HASH = "$2b$12$B0RyDEiEZIjvgkzI14X6.eMucwvRlbNRNjJP4yk5oT9BMHudvesIa"
 
 
 def hash_password(password: str) -> str:
+    import bcrypt  # local login only; not installed in the Worker
+
     return bcrypt.hashpw(password.encode(), bcrypt.gensalt(BCRYPT_ROUNDS)).decode()
 
 
 def verify_password(password: str, password_hash: str | None) -> bool:
     if not password_hash:
         return False
+    import bcrypt
+
     return bcrypt.checkpw(password.encode(), password_hash.encode())
 
 
-def authenticate(db: Database, email: str, password: str) -> User | None:
-    row = repo.find_user_by_email(db, email.strip())
+async def authenticate(db: Database, email: str, password: str) -> User | None:
+    row = await repo.find_user_by_email(db, email.strip())
     if row is None:
         verify_password(password, _DUMMY_HASH)
         return None
@@ -79,10 +82,10 @@ def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(COOKIE_NAME, path="/", httponly=True, samesite="lax", secure=settings.cookie_secure)
 
 
-def user_from_request(request: Request, db: Database) -> User:
+async def user_from_request(request: Request, db: Database) -> User:
     token = request.cookies.get(COOKIE_NAME)
     identity = read_token(token) if token else None
-    row = repo.get_user(db, *identity) if identity else None
+    row = await repo.get_user(db, *identity) if identity else None
     if row is None:
         raise HTTPException(status_code=401, detail="Not logged in")
     return User(role=row["role"], id=row["id"], name=row["name"], email=row["email"])

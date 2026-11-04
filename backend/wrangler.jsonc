@@ -1,0 +1,27 @@
+{
+  "name": "routewise-api",
+  "main": "src/worker.py",
+  "compatibility_flags": ["python_workers"],
+  "compatibility_date": "2026-11-04",
+
+  // Runs only on the /api path of the app's domain; the frontend is served by Pages.
+  "routes": [{ "pattern": "routewise.mauriceneme.com/api/*", "zone_name": "mauriceneme.com" }],
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "routewise",
+      "database_id": "029ee014-b26a-4ad0-a0c8-f253564bda1c",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  "vars": {
+    // Audience members sign in with the demo accounts (see docs/cloudflare-setup.md).
+    // SECRET_KEY and DEMO_PASSWORD are not here: they are set as secrets.
+    "AUTH_MODE": "local",
+    "SEED_ON_EMPTY": "false",
+    "COOKIE_SECURE": "true",
+    "INTAKE_ALLOWED_ORIGINS": "https://routewise-store.mauriceneme.com"
+  }
+}

@@ -126,3 +126,8 @@ class ResultIn(BaseModel):
 
     success: bool
     reason: str | None = Field(default=None, max_length=500)
+
+
+class ResetOut(BaseModel):
+    orders: int
+    counts: dict[str, int]

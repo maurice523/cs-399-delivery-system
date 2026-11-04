@@ -19,17 +19,17 @@ DRIVER_COLUMNS = """
 # --- Reads -------------------------------------------------------------------
 
 
-def pending_orders(db: Database) -> list[dict]:
-    return db.all("SELECT * FROM orders WHERE status = 'pending' ORDER BY created_at, id")
+async def pending_orders(db: Database) -> list[dict]:
+    return await db.all("SELECT * FROM orders WHERE status = 'pending' ORDER BY created_at, id")
 
 
-def list_orders(db: Database, status: str | None = None) -> list[dict]:
+async def list_orders(db: Database, status: str | None = None) -> list[dict]:
     if status is None:
-        return db.all("SELECT * FROM orders ORDER BY created_at, id")
-    return db.all("SELECT * FROM orders WHERE status = ? ORDER BY created_at, id", (status,))
+        return await db.all("SELECT * FROM orders ORDER BY created_at, id")
+    return await db.all("SELECT * FROM orders WHERE status = ? ORDER BY created_at, id", (status,))
 
 
-def list_orders_detailed(db: Database, status: str | None = None) -> list[dict]:
+async def list_orders_detailed(db: Database, status: str | None = None) -> list[dict]:
     """Orders for the manager: the driver holding each one, and the last delivery attempt."""
     sql = (
         "SELECT o.*,"
@@ -44,13 +44,13 @@ def list_orders_detailed(db: Database, status: str | None = None) -> list[dict]:
         " LEFT JOIN drivers ldr ON ldr.id = ld.driver_id"
     )
     if status is None:
-        return db.all(sql + " ORDER BY o.created_at, o.id")
-    return db.all(sql + " WHERE o.status = ? ORDER BY o.created_at, o.id", (status,))
+        return await db.all(sql + " ORDER BY o.created_at, o.id")
+    return await db.all(sql + " WHERE o.status = ? ORDER BY o.created_at, o.id", (status,))
 
 
-def driver_orders(db: Database, driver_id: int, status: str) -> list[dict]:
+async def driver_orders(db: Database, driver_id: int, status: str) -> list[dict]:
     """A driver's own orders in one status; out-for-delivery ones carry their delivery id."""
-    return db.all(
+    return await db.all(
         "SELECT o.*, dl.id AS delivery_id, dl.started_at"
         " FROM assigned_orders a JOIN orders o ON o.id = a.order_id"
         " LEFT JOIN deliveries dl ON dl.assigned_order_id = a.id AND dl.finished_at IS NULL"
@@ -60,8 +60,8 @@ def driver_orders(db: Database, driver_id: int, status: str) -> list[dict]:
     )
 
 
-def driver_history(db: Database, driver_id: int, limit: int = 10) -> list[dict]:
-    return db.all(
+async def driver_history(db: Database, driver_id: int, limit: int = 10) -> list[dict]:
+    return await db.all(
         "SELECT dl.id AS delivery_id, dl.outcome, dl.failure_reason, dl.finished_at,"
         " o.id, o.tracking_number, o.customer_name, o.address, o.city, o.package_description"
         " FROM deliveries dl JOIN orders o ON o.id = dl.order_id"
@@ -71,58 +71,58 @@ def driver_history(db: Database, driver_id: int, limit: int = 10) -> list[dict]:
     )
 
 
-def count_orders_by_status(db: Database) -> dict[str, int]:
-    rows = db.all("SELECT status, COUNT(*) AS n FROM orders GROUP BY status")
+async def count_orders_by_status(db: Database) -> dict[str, int]:
+    rows = await db.all("SELECT status, COUNT(*) AS n FROM orders GROUP BY status")
     return {row["status"]: row["n"] for row in rows}
 
 
-def drivers_with_load(db: Database) -> list[dict]:
-    return db.all(f"SELECT {DRIVER_COLUMNS} FROM drivers d ORDER BY d.id")
+async def drivers_with_load(db: Database) -> list[dict]:
+    return await db.all(f"SELECT {DRIVER_COLUMNS} FROM drivers d ORDER BY d.id")
 
 
-def manager_count(db: Database) -> int:
-    return db.first("SELECT COUNT(*) AS n FROM managers")["n"]
+async def manager_count(db: Database) -> int:
+    return (await db.first("SELECT COUNT(*) AS n FROM managers"))["n"]
 
 
 USER_TABLES = {"manager": "managers", "driver": "drivers"}
 
 
-def get_user(db: Database, role: str, user_id: int) -> dict | None:
+async def get_user(db: Database, role: str, user_id: int) -> dict | None:
     """The manager or driver with this id, with a `role` key added. None if unknown."""
     table = USER_TABLES.get(role)
     if table is None:
         return None
-    row = db.first(f"SELECT id, name, email FROM {table} WHERE id = ?", (user_id,))
+    row = await db.first(f"SELECT id, name, email FROM {table} WHERE id = ?", (user_id,))
     return {**row, "role": role} if row else None
 
 
-def find_user_by_email(db: Database, email: str) -> dict | None:
+async def find_user_by_email(db: Database, email: str) -> dict | None:
     """The manager or driver with this email, with a `role` key added."""
-    user = db.first(
-        "SELECT id, name, email, password_hash, 'manager' AS role FROM managers WHERE email = ?",
+    user = await db.first(
+        "SELECT id, name, email, password_hash, 'manager' AS role FROM managers WHERE lower(email) = lower(?)",
         (email,),
     )
-    return user or db.first(
-        "SELECT id, name, email, password_hash, 'driver' AS role FROM drivers WHERE email = ?",
+    return user or await db.first(
+        "SELECT id, name, email, password_hash, 'driver' AS role FROM drivers WHERE lower(email) = lower(?)",
         (email,),
     )
 
 
-def get_order(db: Database, order_id: int) -> dict | None:
-    return db.first("SELECT * FROM orders WHERE id = ?", (order_id,))
+async def get_order(db: Database, order_id: int) -> dict | None:
+    return await db.first("SELECT * FROM orders WHERE id = ?", (order_id,))
 
 
-def get_driver_with_load(db: Database, driver_id: int) -> dict | None:
-    return db.first(f"SELECT {DRIVER_COLUMNS} FROM drivers d WHERE d.id = ?", (driver_id,))
+async def get_driver_with_load(db: Database, driver_id: int) -> dict | None:
+    return await db.first(f"SELECT {DRIVER_COLUMNS} FROM drivers d WHERE d.id = ?", (driver_id,))
 
 
-def active_assignment(db: Database, order_id: int) -> dict | None:
-    return db.first("SELECT * FROM assigned_orders WHERE order_id = ? AND is_active = 1", (order_id,))
+async def active_assignment(db: Database, order_id: int) -> dict | None:
+    return await db.first("SELECT * FROM assigned_orders WHERE order_id = ? AND is_active = 1", (order_id,))
 
 
-def driver_assigned_orders(db: Database, driver_id: int) -> list[dict]:
+async def driver_assigned_orders(db: Database, driver_id: int) -> list[dict]:
     """A driver's orders still waiting to start, in the order they were given."""
-    return db.all(
+    return await db.all(
         "SELECT o.id AS order_id, a.id AS assigned_order_id"
         " FROM assigned_orders a JOIN orders o ON o.id = a.order_id"
         " WHERE a.driver_id = ? AND a.is_active = 1 AND o.status = 'assigned'"
@@ -131,12 +131,12 @@ def driver_assigned_orders(db: Database, driver_id: int) -> list[dict]:
     )
 
 
-def get_delivery(db: Database, delivery_id: int) -> dict | None:
-    return db.first("SELECT * FROM deliveries WHERE id = ?", (delivery_id,))
+async def get_delivery(db: Database, delivery_id: int) -> dict | None:
+    return await db.first("SELECT * FROM deliveries WHERE id = ?", (delivery_id,))
 
 
-def open_deliveries(db: Database, driver_id: int) -> list[dict]:
-    return db.all(
+async def open_deliveries(db: Database, driver_id: int) -> list[dict]:
+    return await db.all(
         "SELECT * FROM deliveries WHERE driver_id = ? AND finished_at IS NULL ORDER BY id",
         (driver_id,),
     )
@@ -287,6 +287,11 @@ def finish_delivery(delivery_id: int, outcome: str, failure_reason: str | None, 
         "UPDATE deliveries SET finished_at = ?, outcome = ?, failure_reason = ? WHERE id = ?",
         (now, outcome, failure_reason, delivery_id),
     )
+
+
+def delete_all_orders() -> list[Stmt]:
+    """Every order and everything that hangs off one; drivers and managers stay. Children first."""
+    return [Stmt(f"DELETE FROM {table}") for table in ("deliveries", "assigned_orders", "orders")]
 
 
 def delete_everything() -> list[Stmt]:

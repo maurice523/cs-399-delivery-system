@@ -1,9 +1,9 @@
 import pytest
 
-from app import repo
+from tests.sync import repo, sync_db
 from app.auth import local
 from app.db import Database
-from app.seed import seed
+from tests.sync import seed_module
 
 TEST_PASSWORD = "test-password"
 
@@ -29,13 +29,13 @@ def fleet_db(empty_db) -> Database:
         stmts.append(
             repo.insert_driver(f"Driver {n}", f"driver{n}@demo.test", "+1 555-0000", "Van", f"PLATE{n}", 3, password_hash)
         )
-    empty_db.batch(stmts)
+    sync_db(empty_db).batch(stmts)
     return empty_db
 
 
 @pytest.fixture
 def db(empty_db) -> Database:
-    seed(empty_db, TEST_PASSWORD)
+    seed_module.seed(empty_db, TEST_PASSWORD)
     return empty_db
 
 

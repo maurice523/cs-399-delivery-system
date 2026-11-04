@@ -26,3 +26,7 @@ dist/
 
 # Local dev-server config (holds absolute paths)
 .claude/launch.json
+
+# Voice-message models and ONNX runtime files (downloaded by npm run fetch-model)
+frontend/public/models/
+frontend/public/ort/

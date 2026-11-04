@@ -48,6 +48,16 @@ Open http://localhost:5173. The login page has one-tap buttons for these account
 
 Screens refresh every 3 seconds, so changes made in one window appear in the others.
 
+## Voice input (in progress)
+
+Drivers will be able to speak the reason on the **Not delivered** form, and the app turns it into text on their own device. The plan is in [docs/plans/voice-message.md](docs/plans/voice-message.md). The button isn't built yet; what exists is the one-time model download. It needs internet (about 32 MB) and is safe to run again:
+
+```bash
+cd frontend && npm run fetch-model
+```
+
+The model and the files it needs go into `frontend/public/models/` and `frontend/public/ort/`, which git ignores, so every machine runs this once after `npm install`. If `huggingface.co` is blocked on your network, copy `frontend/public/models/` from a teammate who has already run it. Which model is used is set in `frontend/voice-model.json`. To fetch another one for comparison: `npm run fetch-model -- --model owner/name`.
+
 ## Rules in one place
 
 - A driver is **free** when they are not out on a delivery and hold fewer than 3 orders. Free drivers get the oldest pending order, fewest-orders-first.

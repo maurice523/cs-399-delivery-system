@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Navigate } from 'react-router-dom'
-import { homePath, useAuth } from '../auth.jsx'
+import { ACCESS_LOGIN, homePath, useAuth } from '../auth.jsx'
 import { Banner } from '../components/ui.jsx'
 
 // Shortcuts for the demo accounts. Turn them off with VITE_SHOW_DEMO_LOGINS=false.
@@ -15,13 +15,27 @@ const DEMO_ACCOUNTS = [
 ]
 
 export default function Login() {
-  const { user, login } = useAuth()
+  const { user, authError, login } = useAuth()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
 
   if (user) return <Navigate to={homePath(user)} replace />
+
+  if (ACCESS_LOGIN) {
+    // Cloudflare Access already asked for a sign-in, so reaching this page means our
+    // list of people doesn't include that email (or the session needs refreshing).
+    return (
+      <main className="login">
+        <h1 className="login-title">Routewise</h1>
+        <Banner>{authError || 'Please sign in again.'}</Banner>
+        <p>
+          <a href="/cdn-cgi/access/logout">Sign out and use another email</a>
+        </p>
+      </main>
+    )
+  }
 
   async function submit(address, secret) {
     setBusy(true)
@@ -36,7 +50,7 @@ export default function Login() {
 
   return (
     <main className="login">
-      <h1 className="login-title">Dispatch</h1>
+      <h1 className="login-title">Routewise</h1>
       <p className="muted">Sign in to see your orders.</p>
 
       <form

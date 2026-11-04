@@ -1,5 +1,5 @@
 {
-  "modelId": "onnx-community/whisper-base.en",
+  "modelId": "onnx-community/moonshine-tiny-ONNX",
   "dtype": "q8",
   "device": "wasm",
   "modelsPath": "/models/",

@@ -131,6 +131,19 @@ export default function Manager() {
           ))}
         </ul>
 
+        <div className="demo-reset">
+          <button
+            className="btn btn-danger"
+            disabled={busy}
+            onClick={() => {
+              if (!window.confirm('Reset Seed Data?\n\nThis deletes every order and delivery and starts again with the 20 demo orders (12 assigned, 8 pending).')) return
+              act(post('/api/orders/reset-demo'), (r) => `Demo data restored: ${r.counts.assigned ?? 0} assigned, ${r.counts.pending ?? 0} pending.`)
+            }}
+          >
+            Reset Seed Data
+          </button>
+        </div>
+
         <ul className="drivers" aria-label="Drivers">
           {drivers.map((d) => (
             <li key={d.id} className="driver" data-state={d.state}>

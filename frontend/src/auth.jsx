@@ -3,6 +3,9 @@ import { api } from './api.js'
 
 const AuthContext = createContext(null)
 
+// 'cloudflare_access' when deployed: Cloudflare signs people in before the page loads.
+export const ACCESS_LOGIN = import.meta.env.VITE_AUTH_MODE === 'cloudflare_access'
+
 export function homePath(user) {
   return user.role === 'manager' ? '/manager' : '/driver'
 }
@@ -10,11 +13,15 @@ export function homePath(user) {
 // user: undefined while checking the session, null when signed out.
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(undefined)
+  const [authError, setAuthError] = useState(null)
 
   useEffect(() => {
     api('/api/auth/me')
       .then(setUser)
-      .catch(() => setUser(null))
+      .catch((e) => {
+        setAuthError(e.message)
+        setUser(null)
+      })
   }, [])
 
   const login = useCallback(async (email, password) => {
@@ -24,6 +31,10 @@ export function AuthProvider({ children }) {
   }, [])
 
   const logout = useCallback(async () => {
+    if (ACCESS_LOGIN) {
+      window.location.href = '/cdn-cgi/access/logout'
+      return
+    }
     try {
       await api('/api/auth/logout', { method: 'POST' })
     } finally {
@@ -33,7 +44,7 @@ export function AuthProvider({ children }) {
 
   const expire = useCallback(() => setUser(null), [])
 
-  const value = useMemo(() => ({ user, login, logout, expire }), [user, login, logout, expire])
+  const value = useMemo(() => ({ user, authError, login, logout, expire }), [user, authError, login, logout, expire])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 

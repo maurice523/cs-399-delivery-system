@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 
-// Stands in for an online shop. It does one thing: send a new order to dispatch.
+// Stands in for an online shop. It does one thing: send a new order to Routewise.
 // Same-origin by default; set VITE_API_BASE_URL when the API is on another domain.
 const BASE = import.meta.env.VITE_API_BASE_URL || ''
 const INTAKE_KEY = import.meta.env.VITE_INTAKE_API_KEY // optional; visible to anyone who opens the site
@@ -99,7 +99,7 @@ export default function App() {
         setFormError(typeof body?.detail === 'string' ? body.detail : 'The order was not accepted. Try again.')
       }
     } catch {
-      setFormError("Can't reach dispatch. Check your connection and try again.")
+      setFormError("Can't reach Routewise. Check your connection and try again.")
     } finally {
       setBusy(false)
     }
@@ -127,7 +127,7 @@ export default function App() {
   return (
     <main className="shell">
       <h1>Place an order</h1>
-      <p className="muted">Enter the delivery details. Dispatch gets the order as soon as you send it.</p>
+      <p className="muted">Enter the delivery details. Routewise gets the order as soon as you send it.</p>
 
       <form ref={formRef} onSubmit={submit} noValidate>
         {FIELDS.map((field) => (

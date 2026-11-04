@@ -5,7 +5,7 @@ export default function TopBar() {
   return (
     <header className="topbar">
       <div className="topbar-inner">
-        <span className="brand">Dispatch</span>
+        <span className="brand">Routewise</span>
         <span className="topbar-user">
           {user?.name} <span className="topbar-role">({user?.role})</span>
         </span>

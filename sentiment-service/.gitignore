@@ -4,3 +4,7 @@ models/
 __pycache__/
 .pytest_cache/
 .env
+
+# Notebook exports (regenerate with nbconvert when needed)
+bakeoff/*.html
+bakeoff/*.slides.html

@@ -5,7 +5,6 @@ This folder compares small open-source sentiment models on messages like the one
 | File | What it is |
 |---|---|
 | [`bakeoff.ipynb`](bakeoff.ipynb) | The comparison and the decision (**`cardiff`**). Committed with its outputs, so GitHub shows the charts. |
-| `bakeoff.html` | The same notebook as a single page that opens in any browser |
 | `messages.csv` | The test set (see below) |
 | `results/scores.csv` | Every model's points and label for every message |
 
@@ -13,9 +12,8 @@ To re-run, from `sentiment-service/`:
 
 1. Run `uv sync && uv run python scripts/fetch_models.py --all`.
 2. Open the notebook with the `.venv` kernel and choose Run All.
-3. To refresh the HTML copy, run `uv run jupyter nbconvert --to html bakeoff/bakeoff.ipynb`.
 
-For slides, run `uv run jupyter nbconvert --to slides bakeoff/bakeoff.ipynb`.
+If you ever need a standalone page or slides, `uv run jupyter nbconvert --to html bakeoff/bakeoff.ipynb` (or `--to slides`) makes one. Those exports are git-ignored.
 
 ## The test set: `messages.csv`
 

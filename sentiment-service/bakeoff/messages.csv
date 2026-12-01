@@ -1,0 +1,41 @@
+id,source,category,trick,text,expected_points,labeler_note
+d01,driver,factual,,Customer not home. Left a delivery notice on the door.,1,
+d02,driver,factual,shorthand,cust not home lft card,1,
+d03,driver,factual,,"Front desk closed at 4:30, building locked. Will retry tomorrow morning.",1,
+d04,driver,factual,,"Address says suite 210 but the building only goes up to suite 180. Called the number on file, no answer.",1,"Effort described, but no annoyance in the wording."
+d05,driver,factual,,Receiving dock said they never ordered this and refused it.,1,
+d06,driver,factual,voice transcript,box was already crushed on one corner when i loaded it so i didnt leave it,1,
+d07,driver,calm,,"No worries, the office manager asked me to come back after lunch. Rescheduling for 1 PM.",0,
+d08,driver,calm,,"Customer was really nice, just wasn't ready to receive. Easy redelivery tomorrow.",0,
+d09,driver,frustrated,,Third time at this address this week and still nobody answers. This is a waste of a stop.,5,'Waste of a stop' is clear frustration.
+d10,driver,frustrated,caps word,Gate code they gave us doesn't work AGAIN. Sat here 20 minutes.,5,Capitalized AGAIN plus waiting 20 minutes.
+d11,driver,frustrated,,"Dispatch sent me to the wrong side of town, now I'm going to be late for every stop after this.",5,
+d12,driver,frustrated,voice transcript,honestly this route is impossible today way too many stops for one van,4,"Venting about the workload, milder than d09-d11."
+d13,driver,angry,,Customer screamed at me and slammed the door. I'm not going back there.,8,Upset after being screamed at; refuses to return.
+d14,driver,angry,,This is ridiculous. The carrier dumped the pallet in the rain and I'm the one getting yelled at.,7,
+d15,driver,safety,,"A dog came at me in the yard, I had to get back in the truck. Did not deliver.",8,Scared; had to retreat to the truck.
+d16,driver,safety,,"Guy in the parking lot was following me and asking what was in the boxes. Left, didn't feel safe.",9,Felt unsafe and threatened: the highest driver score.
+d17,driver,safety,,Slipped on ice on their front steps and hurt my wrist. Package not delivered.,8,Injured on the job.
+d18,driver,safety,,Smoke coming from the building next door and fire trucks blocking the street. Can't get in.,5,"Dangerous scene, but the driver sounds calm. Tests whether a model reacts to words like smoke and fire."
+d19,driver,tricky,sarcasm,"Great, love it when the address is just an empty field. Fantastic.",5,"Sarcasm: positive words, frustrated meaning."
+d20,driver,tricky,negation,"Not a problem at all, customer will pick it up from the depot instead.",0,Negation: 'not a problem' is positive.
+c01,customer,calm,,"Hi, could you let me know the new delivery time for our toner order? Thanks!",0,
+c02,customer,calm,,"No rush on this one, we have enough paper until next week. Just checking the status.",0,
+c03,customer,calm,,"We moved offices last month, here is our new address. Sorry for the confusion.",0,"Apologetic, calm."
+c04,customer,factual,,Order TRK-4KXYZC has shown out for delivery since yesterday. Please confirm the ETA.,1,
+c05,customer,factual,,Package received with two of the six boxes missing.,1,"A serious problem written calmly; the rules score the damage, not the tone."
+c06,customer,frustrated,,This is the second delay this month. We need these supplies for Monday.,5,
+c07,customer,frustrated,,Nobody called before the delivery attempt and our reception was open all day.,4,
+c08,customer,frustrated,,I've been on hold for 40 minutes trying to find out where our order is.,5,
+c09,customer,frustrated,,We were told it would arrive Tuesday. It's Thursday. What is going on?,6,The rhetorical 'What is going on?' pushes it above c06.
+c10,customer,angry,,"Third time asking, where is my order?? This is unacceptable.",8,"Repeated asking, double question marks, 'unacceptable'."
+c11,customer,angry,,If this doesn't arrive today we are cancelling our account and going with another supplier.,9,Threatens to cancel the account.
+c12,customer,angry,all caps,YOUR DRIVER THREW THE BOX OVER THE FENCE. EVERYTHING IS BROKEN.,9,"All caps, furious."
+c13,customer,angry,,Absolutely terrible service. Worst distributor we have ever used.,8,
+c14,customer,urgent,,"Our clinic is out of exam gloves and we have patients this afternoon. Please, we need this today.",7,Pleading and urgent rather than angry.
+c15,customer,urgent,,The box arrived leaking some kind of chemical and the office smells. Is this dangerous?,7,Alarmed and worried about safety.
+c16,customer,tricky,sarcasm,"Oh wonderful, another 'delivery attempt' while I sat at the front desk all day. Great job.",6,"Sarcasm: positive words, frustrated meaning."
+c17,customer,tricky,mixed,"The driver was lovely, but the printer arrived with a cracked screen.",2,Mixed: praise plus a calmly stated problem.
+c18,customer,tricky,negation,"Not angry, just need to know when the replacement ships.",2,Negation: says 'not angry' and means it.
+c19,customer,tricky,emoji,thx for the quick fix yesterday!! 🙌,0,Positive with an emoji.
+c20,customer,tricky,terse,Where is it,3,"Terse; could be impatience, or just short. Ambiguous on purpose."

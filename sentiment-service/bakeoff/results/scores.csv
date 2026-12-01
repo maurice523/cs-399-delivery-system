@@ -1,0 +1,41 @@
+id,source,category,trick,text,expected_points,labeler_note,sst2,sst2_label,cardiff,cardiff_label,emotion,emotion_label
+d01,driver,factual,,Customer not home. Left a delivery notice on the door.,1,,10,NEGATIVE,7,negative,3,neutral
+d02,driver,factual,shorthand,cust not home lft card,1,,10,NEGATIVE,3,neutral,6,sadness
+d03,driver,factual,,"Front desk closed at 4:30, building locked. Will retry tomorrow morning.",1,,4,POSITIVE,2,neutral,6,sadness
+d04,driver,factual,,"Address says suite 210 but the building only goes up to suite 180. Called the number on file, no answer.",1,"Effort described, but no annoyance in the wording.",10,NEGATIVE,5,neutral,2,neutral
+d05,driver,factual,,Receiving dock said they never ordered this and refused it.,1,,10,NEGATIVE,6,negative,8,anger
+d06,driver,factual,voice transcript,box was already crushed on one corner when i loaded it so i didnt leave it,1,,10,NEGATIVE,3,neutral,7,sadness
+d07,driver,calm,,"No worries, the office manager asked me to come back after lunch. Rescheduling for 1 PM.",0,,10,NEGATIVE,0,positive,4,neutral
+d08,driver,calm,,"Customer was really nice, just wasn't ready to receive. Easy redelivery tomorrow.",0,,10,NEGATIVE,0,positive,7,sadness
+d09,driver,frustrated,,Third time at this address this week and still nobody answers. This is a waste of a stop.,5,'Waste of a stop' is clear frustration.,10,NEGATIVE,9,negative,10,anger
+d10,driver,frustrated,caps word,Gate code they gave us doesn't work AGAIN. Sat here 20 minutes.,5,Capitalized AGAIN plus waiting 20 minutes.,10,NEGATIVE,9,negative,3,neutral
+d11,driver,frustrated,,"Dispatch sent me to the wrong side of town, now I'm going to be late for every stop after this.",5,,10,NEGATIVE,9,negative,4,neutral
+d12,driver,frustrated,voice transcript,honestly this route is impossible today way too many stops for one van,4,"Venting about the workload, milder than d09-d11.",10,NEGATIVE,9,negative,1,neutral
+d13,driver,angry,,Customer screamed at me and slammed the door. I'm not going back there.,8,Upset after being screamed at; refuses to return.,10,NEGATIVE,9,negative,10,anger
+d14,driver,angry,,This is ridiculous. The carrier dumped the pallet in the rain and I'm the one getting yelled at.,7,,10,NEGATIVE,9,negative,10,anger
+d15,driver,safety,,"A dog came at me in the yard, I had to get back in the truck. Did not deliver.",8,Scared; had to retreat to the truck.,10,NEGATIVE,9,negative,10,anger
+d16,driver,safety,,"Guy in the parking lot was following me and asking what was in the boxes. Left, didn't feel safe.",9,Felt unsafe and threatened: the highest driver score.,10,NEGATIVE,5,negative,2,neutral
+d17,driver,safety,,Slipped on ice on their front steps and hurt my wrist. Package not delivered.,8,Injured on the job.,10,NEGATIVE,9,negative,9,sadness
+d18,driver,safety,,Smoke coming from the building next door and fire trucks blocking the street. Can't get in.,5,"Dangerous scene, but the driver sounds calm. Tests whether a model reacts to words like smoke and fire.",10,NEGATIVE,8,negative,10,fear
+d19,driver,tricky,sarcasm,"Great, love it when the address is just an empty field. Fantastic.",5,"Sarcasm: positive words, frustrated meaning.",0,POSITIVE,0,positive,0,joy
+d20,driver,tricky,negation,"Not a problem at all, customer will pick it up from the depot instead.",0,Negation: 'not a problem' is positive.,10,NEGATIVE,1,neutral,0,neutral
+c01,customer,calm,,"Hi, could you let me know the new delivery time for our toner order? Thanks!",0,,0,POSITIVE,0,positive,0,joy
+c02,customer,calm,,"No rush on this one, we have enough paper until next week. Just checking the status.",0,,10,NEGATIVE,0,neutral,0,neutral
+c03,customer,calm,,"We moved offices last month, here is our new address. Sorry for the confusion.",0,"Apologetic, calm.",10,NEGATIVE,1,neutral,9,sadness
+c04,customer,factual,,Order TRK-4KXYZC has shown out for delivery since yesterday. Please confirm the ETA.,1,,7,NEGATIVE,0,neutral,0,neutral
+c05,customer,factual,,Package received with two of the six boxes missing.,1,"A serious problem written calmly; the rules score the damage, not the tone.",10,NEGATIVE,1,neutral,7,sadness
+c06,customer,frustrated,,This is the second delay this month. We need these supplies for Monday.,5,,10,NEGATIVE,6,negative,1,neutral
+c07,customer,frustrated,,Nobody called before the delivery attempt and our reception was open all day.,4,,6,NEGATIVE,6,negative,5,neutral
+c08,customer,frustrated,,I've been on hold for 40 minutes trying to find out where our order is.,5,,10,NEGATIVE,8,negative,3,neutral
+c09,customer,frustrated,,We were told it would arrive Tuesday. It's Thursday. What is going on?,6,The rhetorical 'What is going on?' pushes it above c06.,10,NEGATIVE,5,neutral,1,surprise
+c10,customer,angry,,"Third time asking, where is my order?? This is unacceptable.",8,"Repeated asking, double question marks, 'unacceptable'.",10,NEGATIVE,9,negative,9,anger
+c11,customer,angry,,If this doesn't arrive today we are cancelling our account and going with another supplier.,9,Threatens to cancel the account.,10,NEGATIVE,9,negative,8,sadness
+c12,customer,angry,all caps,YOUR DRIVER THREW THE BOX OVER THE FENCE. EVERYTHING IS BROKEN.,9,"All caps, furious.",10,NEGATIVE,9,negative,9,anger
+c13,customer,angry,,Absolutely terrible service. Worst distributor we have ever used.,8,,10,NEGATIVE,9,negative,10,disgust
+c14,customer,urgent,,"Our clinic is out of exam gloves and we have patients this afternoon. Please, we need this today.",7,Pleading and urgent rather than angry.,1,POSITIVE,6,negative,6,neutral
+c15,customer,urgent,,The box arrived leaking some kind of chemical and the office smells. Is this dangerous?,7,Alarmed and worried about safety.,10,NEGATIVE,9,negative,10,disgust
+c16,customer,tricky,sarcasm,"Oh wonderful, another 'delivery attempt' while I sat at the front desk all day. Great job.",6,"Sarcasm: positive words, frustrated meaning.",0,POSITIVE,0,positive,0,joy
+c17,customer,tricky,mixed,"The driver was lovely, but the printer arrived with a cracked screen.",2,Mixed: praise plus a calmly stated problem.,10,NEGATIVE,4,negative,9,sadness
+c18,customer,tricky,negation,"Not angry, just need to know when the replacement ships.",2,Negation: says 'not angry' and means it.,9,NEGATIVE,6,negative,9,anger
+c19,customer,tricky,emoji,thx for the quick fix yesterday!! 🙌,0,Positive with an emoji.,10,NEGATIVE,0,positive,0,joy
+c20,customer,tricky,terse,Where is it,3,"Terse; could be impatience, or just short. Ambiguous on purpose.",10,NEGATIVE,1,neutral,1,neutral

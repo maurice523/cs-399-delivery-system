@@ -1,0 +1,6 @@
+# Downloaded by scripts/fetch_models.py (about 280 MB)
+models/
+.venv/
+__pycache__/
+.pytest_cache/
+.env

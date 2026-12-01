@@ -1,0 +1,107 @@
+{
+  "cardiff": {
+    "description": "RoBERTa-base trained on ~124M tweets, tuned for sentiment (TweetEval). Chosen in the bake-off: see bakeoff/bakeoff.ipynb.",
+    "source_model": "cardiffnlp/twitter-roberta-base-sentiment-latest",
+    "repo": "Xenova/twitter-roberta-base-sentiment-latest",
+    "revision": "f3ec4d0925f90c3ca7ee7814f52d6ee7cf180445",
+    "labels": [
+      "negative",
+      "neutral",
+      "positive"
+    ],
+    "negative_labels": [
+      "negative"
+    ],
+    "preprocess": "twitter",
+    "ship": true,
+    "files": {
+      "model.onnx": {
+        "path": "onnx/model_quantized.onnx",
+        "size": 125905426,
+        "sha256": "046f7e4cc46b399558fa9b2de966f6b0d42c69e4b01f582bfb4099b01a0bb5d7"
+      },
+      "tokenizer.json": {
+        "path": "tokenizer.json",
+        "size": 2108615,
+        "sha256": "1e6506713f00e34406a757acb80f9f3233c1c3950857d32bbc41bcd419d5d8b6"
+      },
+      "config.json": {
+        "path": "config.json",
+        "size": 887,
+        "sha256": "cdf2b36e0066bd9996e3b9fb3f7c095dc656a0e62c6e3a7327d4ff5541e55b51"
+      }
+    }
+  },
+  "emotion": {
+    "description": "DistilRoBERTa-base tuned on 6 emotion datasets (7 Ekman emotions + neutral). Bake-off candidate, not chosen: see bakeoff/bakeoff.ipynb.",
+    "source_model": "j-hartmann/emotion-english-distilroberta-base",
+    "repo": "onnx-community/emotion-english-distilroberta-base-ONNX",
+    "revision": "f4407dc20b99ae081ab2e4f089595e70c1609f59",
+    "labels": [
+      "anger",
+      "disgust",
+      "fear",
+      "joy",
+      "neutral",
+      "sadness",
+      "surprise"
+    ],
+    "negative_labels": [
+      "anger",
+      "disgust",
+      "fear",
+      "sadness"
+    ],
+    "preprocess": null,
+    "ship": false,
+    "files": {
+      "model.onnx": {
+        "path": "onnx/model_quantized.onnx",
+        "size": 82749526,
+        "sha256": "bb7779bc1a2c8019e52446219c00ac183432298578bb240ac241653559be16a4"
+      },
+      "tokenizer.json": {
+        "path": "tokenizer.json",
+        "size": 2108912,
+        "sha256": "4638eb0eae8b1e4dfd58155f9b2a798253ef06da7776a76d295e5c033f429f5a"
+      },
+      "config.json": {
+        "path": "config.json",
+        "size": 1064,
+        "sha256": "c7d066c43f9412da026b1517d3bc3b22317715e7c62340a255c6cccc268cfdfd"
+      }
+    }
+  },
+  "sst2": {
+    "description": "DistilBERT tuned on SST-2 movie reviews: the model Cloudflare Workers AI offers. Baseline for the bake-off only, never deployed.",
+    "source_model": "distilbert/distilbert-base-uncased-finetuned-sst-2-english",
+    "repo": "Xenova/distilbert-base-uncased-finetuned-sst-2-english",
+    "revision": "0b6928efcb76139cae2c6881d49cda67fe119f42",
+    "labels": [
+      "NEGATIVE",
+      "POSITIVE"
+    ],
+    "negative_labels": [
+      "NEGATIVE"
+    ],
+    "preprocess": null,
+    "ship": false,
+    "files": {
+      "model.onnx": {
+        "path": "onnx/model_quantized.onnx",
+        "size": 67581197,
+        "sha256": "79b45c7fd8c2673aa53615aba07caeb2de798f63a95a2393a365982429c94f7f"
+      },
+      "tokenizer.json": {
+        "path": "tokenizer.json",
+        "size": 711396,
+        "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+      },
+      "config.json": {
+        "path": "config.json",
+        "size": 735,
+        "sha256": "b0e9ec981125ef799f31847b1410053069e7708078bb2236ae05239efdd4d428"
+      }
+    }
+  }
+}

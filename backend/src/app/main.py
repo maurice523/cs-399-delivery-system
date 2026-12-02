@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 from app.config import DEFAULT_SECRET_KEY, IN_WORKER, apply_worker_env, settings
 from app.db import ConflictError, DatabaseConflict, local_db
 from app.exceptions.workspace import Forbidden, Invalid, VersionConflict
-from app.routers import auth, driver, exceptions, intake, manager, staff
+from app.routers import analytics, auth, driver, exceptions, intake, manager, staff
 from app.services import NotFoundError
 
 log = logging.getLogger("uvicorn.error")
@@ -41,6 +41,7 @@ app.include_router(manager.router)
 app.include_router(driver.router)
 app.include_router(exceptions.router)
 app.include_router(staff.router)
+app.include_router(analytics.router)
 
 
 @app.exception_handler(NotFoundError)

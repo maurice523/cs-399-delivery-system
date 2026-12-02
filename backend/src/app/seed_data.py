@@ -261,6 +261,7 @@ MESSAGE_BODIES = {
 
 RECENT_CASES = [
     {   # A key account's medical supplies, crushed by Keystone on PA-3, and an angry ticket.
+        "tracking": "TRK-DSS5DG",
         "route": "PA-3", "city": "Allentown", "customer_id": 22, "package": "Medical supplies",
         "created_h": 26, "promised_h": -3, "order_status": "completed",
         "type": "damaged", "detected_by": "carrier_event", "detected_h": 4,
@@ -271,6 +272,7 @@ RECENT_CASES = [
         "status": "open",
     },
     {   # Another wrong address in Elizabeth on NJ-7.
+        "tracking": "TRK-VU3TZ2",
         "route": "NJ-7", "city": "Elizabeth", "customer_id": 38, "package": "Board game",
         "created_h": 8, "promised_h": -1, "order_status": "under-review",
         "type": "wrong_address", "detected_by": "driver_report", "detected_h": 3,
@@ -279,6 +281,7 @@ RECENT_CASES = [
         "status": "open",
     },
     {   # Key account says nobody knocked; Dana is on it.
+        "tracking": "TRK-2VHWD4",
         "route": "NJ-7", "city": "Newark", "customer_id": 24, "package": "Restaurant supplies",
         "created_h": 9, "promised_h": 3, "order_status": "under-review",
         "type": "failed_attempt", "detected_by": "driver_report", "detected_h": 5,
@@ -290,6 +293,7 @@ RECENT_CASES = [
                     (4, "dana", "called_customer", "Left a voicemail.", None)],
     },
     {   # Tri-State missed a pickup; waiting on them.
+        "tracking": "TRK-Q4YYGH",
         "route": "NY-2", "city": "Staten Island", "customer_id": 29, "package": "Coffee beans (2 bags)",
         "created_h": 10, "promised_h": 5, "order_status": "pending",
         "type": "missed_pickup", "detected_by": "carrier_event", "detected_h": 6,
@@ -301,6 +305,7 @@ RECENT_CASES = [
                     (5, "marcus", "status_changed", "Waiting on carrier for the new pickup time.", "waiting")],
     },
     {   # Overdue for a key account, with a furious ticket. Nobody has it yet.
+        "tracking": "TRK-9739SC",
         "route": "NJ-12", "city": "Cherry Hill", "customer_id": 21, "package": "Auto parts",
         "created_h": 28, "promised_h": -2, "order_status": "pending",
         "type": "delay", "detected_by": "carrier_event", "detected_h": 2,
@@ -310,6 +315,7 @@ RECENT_CASES = [
         "status": "open",
     },
     {   # Refused at the door; Priya couldn't reach the customer.
+        "tracking": "TRK-MUKR6Y",
         "route": "PA-1", "city": "Philadelphia", "customer_id": 37, "package": "Kitchen blender",
         "created_h": 12, "promised_h": -6, "order_status": "under-review",
         "type": "refused", "detected_by": "driver_report", "detected_h": 7,
@@ -320,6 +326,7 @@ RECENT_CASES = [
                     (6, "priya", "called_customer", "No answer, left a message.", None)],
     },
     {   # Leaking package; the driver wouldn't leave it.
+        "tracking": "TRK-UAZNQP",
         "route": "NJ-3", "city": "Edison", "customer_id": 32, "package": "Printer ink",
         "created_h": 6, "promised_h": 4, "order_status": "under-review",
         "type": "damaged", "detected_by": "driver_report", "detected_h": 1,
@@ -328,6 +335,7 @@ RECENT_CASES = [
         "status": "open",
     },
     {   # Keystone delay on DE-1; waiting for the customer to pick a day.
+        "tracking": "TRK-VSDS2V",
         "route": "DE-1", "city": "Dover", "customer_id": 40, "package": "Winter jacket",
         "created_h": 30, "promised_h": -7, "order_status": "pending",
         "type": "delay", "detected_by": "carrier_event", "detected_h": 8,
@@ -340,6 +348,7 @@ RECENT_CASES = [
                     (7, "dana", "status_changed", "Waiting on customer.", "waiting")],
     },
     {   # A driver felt unsafe at the address, half an hour ago.
+        "tracking": "TRK-S7JQ7R",
         "route": "NY-5", "city": "Yonkers", "customer_id": 30, "package": "Auto parts",
         "created_h": 4, "promised_h": 6, "order_status": "under-review",
         "type": "other", "detected_by": "driver_report", "detected_h": 0.5,
@@ -348,6 +357,7 @@ RECENT_CASES = [
         "status": "open",
     },
     {   # Old office address in Elizabeth; Marcus has the new one, redelivery pending.
+        "tracking": "TRK-TAGDBY",
         "route": "NJ-7", "city": "Elizabeth", "customer_id": 28, "package": "Flower pots",
         "created_h": 24, "promised_h": -16, "order_status": "under-review",
         "type": "wrong_address", "detected_by": "driver_report", "detected_h": 20,
@@ -360,6 +370,7 @@ RECENT_CASES = [
                     (17.5, "marcus", "confirmed_address", "Address updated; redelivery needs a slot.", None)],
     },
     {   # Resolved today: Keystone water damage, reshipped.
+        "tracking": "TRK-6DWRRH",
         "route": "PA-3", "city": "Bethlehem", "customer_id": 23, "package": "Paper (10 reams)",
         "created_h": 30, "promised_h": -8, "order_status": "completed",
         "type": "damaged", "detected_by": "carrier_event", "detected_h": 9,
@@ -373,6 +384,7 @@ RECENT_CASES = [
         "messages": [(7, "priya")],
     },
     {   # Resolved today: missed yesterday, redelivered this afternoon.
+        "tracking": "TRK-6WRR79",
         "route": "NJ-3", "city": "New Brunswick", "customer_id": 39, "package": "Yoga mat",
         "created_h": 30, "promised_h": -6, "order_status": "completed",
         "type": "failed_attempt", "detected_by": "driver_report", "detected_h": 26,
@@ -387,3 +399,42 @@ RECENT_CASES = [
         "messages": [(24, "dana")],
     },
 ]
+
+# --- Contract-carrier orders on their way, with nothing wrong yet ----------------
+#
+# The sample CSV files (backend/samples/, app/exceptions/import_samples.py) put
+# carrier events on these: a contract carrier's events only come in by CSV, and
+# the import turns down carrier events for fleet orders. Same fields and units as
+# RECENT_CASES, without a case. Created more than 3 hours ago, so the dispatch
+# tests (which look at orders from the first live demo order on) never see them,
+# and promised far enough ahead that the delay rule leaves them alone for a day.
+
+IN_TRANSIT_ORDERS = [
+    {   # A key account's pharmacy order on Keystone's PA-3; the good sample reports it damaged.
+        "tracking": "TRK-TUXK3S",
+        "route": "PA-3", "city": "Easton", "customer_id": 26, "package": "Medical supplies",
+        "created_h": 9, "promised_h": 28,
+        "events": [("carrier_portal", "picked_up", 7, None)],
+    },
+    {   # Tri-State on NJ-12; the good sample reports a delay, then the customer calls about it.
+        "tracking": "TRK-R6QKJB",
+        "route": "NJ-12", "city": "Camden", "customer_id": 36, "package": "Medical supplies",
+        "created_h": 8, "promised_h": 30,
+        "events": [("carrier_portal", "picked_up", 6, None)],
+    },
+    {   # Tri-State on NY-2, not picked up yet; the good sample reports the pickup missed.
+        "tracking": "TRK-XVRTS7",
+        "route": "NY-2", "city": "Brooklyn", "customer_id": 31, "package": "Board game",
+        "created_h": 7, "promised_h": 32,
+        "events": [],
+    },
+    {   # Keystone on DE-1, on the truck; the good sample delivers it.
+        "tracking": "TRK-JSS44U",
+        "route": "DE-1", "city": "Wilmington", "customer_id": 33, "package": "Pet food",
+        "created_h": 10, "promised_h": 26,
+        "events": [("carrier_portal", "picked_up", 8, None), ("carrier_portal", "in_transit", 5, None)],
+    },
+]
+
+# Every tracking number the seed fixes by hand (the history draws the rest at random).
+FIXED_TRACKING = [spec["tracking"] for spec in RECENT_CASES + IN_TRANSIT_ORDERS]

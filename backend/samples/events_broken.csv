@@ -1,0 +1,15 @@
+tracking_number,source,event_type,occurred_at,note,ticket_category
+TRK-000000,carrier_portal,delay_reported,2026-12-02T05:02:00Z,Truck breakdown,
+TRK-TUXK3S,email,delay_reported,2026-12-02T05:02:00Z,Truck breakdown,
+TRK-TUXK3S,carrier_portal,lost_in_space,2026-12-02T05:02:00Z,,
+TRK-TUXK3S,carrier_portal,in_transit,yesterday afternoon,,
+TRK-TUXK3S,carrier_portal,in_transit,2099-01-01T09:00:00Z,,
+TRK-9739SC,cs_ticket,customer_complaint,2026-12-02T05:52:00Z,Where is my order?,
+TRK-9739SC,cs_ticket,customer_complaint,2026-12-02T05:57:00Z,,delay
+TRK-9739SC,cs_ticket,customer_complaint,2026-12-02T06:02:00Z,I want my money back,refund
+TRK-NT5BFX,carrier_portal,delay_reported,2026-12-02T05:22:00Z,Truck breakdown,
+TRK-XVRTS7,carrier_portal,pickup_missed,2026-12-02T05:32:00Z,Dock closed,delay
+TRK-R6QKJB,carrier_portal,in_transit,2026-12-02T04:42:00Z,Through the Bellmawr hub,
+TRK-R6QKJB,carrier_portal,in_transit,2026-12-02T04:42:00Z,Through the Bellmawr hub,
+,carrier_portal,in_transit,2026-12-02T05:42:00Z,,
+TRK-XVRTS7,carrier_portal,picked_up,2026-12-02T05:42:00Z,Picked up,,extra

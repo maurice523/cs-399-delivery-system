@@ -135,7 +135,7 @@ def test_the_migration_gives_existing_tickets_their_cases_scores(tmp_path, monke
     ])
 
     monkeypatch.setattr(db_module, "MIGRATIONS_DIR", real_dir)
-    assert database.migrate() == ["0005_ticket_sentiment.sql"]
+    assert database.migrate()[0] == "0005_ticket_sentiment.sql"
     rows = sync_db(database).all("SELECT customer_text, sentiment, sentiment_label, sentiment_status FROM tickets ORDER BY id")
     assert [tuple(r.values()) for r in rows] == [("Furious", 0.9, "negative", "analyzed"), ("Calmer", None, None, "none")]
     with pytest.raises(ConflictError):  # analyzed needs its scores

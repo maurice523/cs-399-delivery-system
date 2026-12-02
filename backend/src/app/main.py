@@ -8,7 +8,7 @@ from app.config import DEFAULT_SECRET_KEY, IN_WORKER, apply_worker_env, settings
 from app.db import ConflictError, DatabaseConflict, local_db
 from app.exceptions.workspace import Forbidden, Invalid, VersionConflict
 from app.exceptions.analysis import SentimentOff
-from app.routers import analytics, auth, driver, exceptions, intake, manager, staff, tickets
+from app.routers import analytics, auth, driver, exceptions, imports, intake, manager, staff, tickets
 from app.services import NotFoundError
 
 log = logging.getLogger("uvicorn.error")
@@ -44,6 +44,7 @@ app.include_router(exceptions.router)
 app.include_router(staff.router)
 app.include_router(tickets.router)
 app.include_router(analytics.router)
+app.include_router(imports.router)
 
 
 @app.exception_handler(NotFoundError)

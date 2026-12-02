@@ -58,8 +58,11 @@ def failed_delivery(order_id: int, case: dict | None, reason_code: str, text: st
     return [repo.require_exception_version(case["id"], case["version"])], writes
 
 
-def customer_ticket(order_id: int, case: dict | None, category: str, text: str, staff_id: int, now: str) -> Plan:
-    """Customer service logged a ticket on the order.
+def customer_ticket(order_id: int, case: dict | None, category: str, text: str, staff_id: int | None, now: str,
+                    imported_batch_id: int | None = None, ticket_at: str | None = None) -> Plan:
+    """Customer service logged a ticket on the order (staff_id), or it came in a CSV
+    import (imported_batch_id; staff_id None, so the history lines are the system's).
+    `ticket_at` is when the customer got in touch, if not `now` (an imported ticket's time).
 
     No open case: open one, typed by the ticket's category, with the ticket.
     An open case: the ticket attaches to it (version + 1), and a `delay` case
@@ -78,7 +81,7 @@ def customer_ticket(order_id: int, case: dict | None, category: str, text: str, 
         note = f"Opened by rule {rule}: customer ticket ({TYPE_LABELS[case_type].lower()})"
         writes = repo.open_case(order_id, case_type, rule, note, now)
         writes += [
-            repo.insert_ticket(order_id, staff_id, category, text, now),
+            repo.insert_ticket(order_id, staff_id, category, text, ticket_at or now, imported_batch_id=imported_batch_id),
             repo.refresh_cs_sentiment_for_open_case(order_id),
             Stmt(
                 "INSERT INTO exception_actions (exception_id, staff_id, action_type, note, created_at)"
@@ -94,16 +97,18 @@ def customer_ticket(order_id: int, case: dict | None, category: str, text: str, 
         writes.append(added(case["id"], None, "type_changed",
                             f"Type changed from {case['type']} to {new_type} by rule {rule}", now))
     writes += [
-        repo.insert_ticket(order_id, staff_id, category, text, now, exception_id=case["id"]),
+        repo.insert_ticket(order_id, staff_id, category, text, ticket_at or now, exception_id=case["id"],
+                           imported_batch_id=imported_batch_id),
         repo.refresh_cs_sentiment(case["id"]),
         added(case["id"], staff_id, "ticket_added", line, now),
     ]
     return [repo.require_exception_version(case["id"], case["version"])], writes
 
 
-def delivered(order: dict, case: dict | None, at: datetime) -> Plan:
+def delivered(order: dict, case: dict | None, at: datetime, now: str | None = None) -> Plan:
     """The order was delivered. An open case logs it, with how late it was, for the
-    dispatcher to resolve (with delivered_late or redelivered); nothing is resolved automatically."""
+    dispatcher to resolve (with delivered_late or redelivered); nothing is resolved automatically.
+    `now` is when it's logged, if not `at` (a carrier's delivery that came in a CSV import)."""
     if case is None:
         return [], []
     note = f"Delivered at {clock(at)}"
@@ -111,7 +116,7 @@ def delivered(order: dict, case: dict | None, at: datetime) -> Plan:
         late = round((at - parse_iso(order["promised_by"])).total_seconds() / 60)
         if late > 0:
             note += f" ({late} min late)"
-    now = to_iso(at)
+    now = now or to_iso(at)
     return (
         [repo.require_exception_version(case["id"], case["version"])],
         [repo.update_case(case["id"], now), repo.add_case_action(case["id"], None, "event_added", note, now)],

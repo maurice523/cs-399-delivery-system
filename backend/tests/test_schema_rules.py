@@ -7,7 +7,10 @@ from app.db import ConflictError, Stmt, now_iso
 
 
 def first_order(db, status):
-    return repo.list_orders(db, status)[0]
+    """The oldest order in that status that our own drivers carry. (A contract carrier's
+    pending order may go straight to completed, when its carrier reports it delivered.)"""
+    return sync_db(db).first(
+        f"SELECT o.* FROM orders o WHERE o.status = ? AND {repo.FLEET_ORDER} ORDER BY o.created_at, o.id", (status,))
 
 
 def active_assignment(db, order_id):

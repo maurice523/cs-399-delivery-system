@@ -10,6 +10,7 @@ dependencies = [
     "pydantic-settings>=2.16.2",
     "pyjwt[crypto]>=2.15.1",
     "bcrypt>=5.0.0",  # local-style login on Cloudflare
+    "python-multipart>=0.0.34",  # CSV upload as a form (POST /api/import/events)
 ]
 
 [dependency-groups]

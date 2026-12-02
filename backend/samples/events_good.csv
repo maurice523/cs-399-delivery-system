@@ -1,0 +1,10 @@
+tracking_number,source,event_type,occurred_at,note,ticket_category
+TRK-TUXK3S,carrier_portal,in_transit,2026-12-02T01:22:00Z,Left the Allentown hub,
+TRK-TUXK3S,carrier_portal,damaged,2026-12-02T04:22:00Z,"Pallet tipped over in the trailer, two cartons crushed",
+TRK-R6QKJB,carrier_portal,delay_reported,2026-12-02T03:52:00Z,"Driver out sick, next run tomorrow morning",
+TRK-XVRTS7,carrier_portal,pickup_missed,2026-12-02T03:02:00Z,Dock closed at arrival,
+TRK-JSS44U,carrier_portal,delivered,2026-12-02T05:22:00Z,Signed for by the front desk,
+TRK-VSDS2V,carrier_portal,delay_reported,2026-12-02T04:52:00Z,New ETA Friday by noon,
+TRK-R6QKJB,cs_ticket,customer_complaint,2026-12-02T05:37:00Z,These are medical supplies for our clinic and we needed them today. Nobody told us about a delay.,delay
+TRK-9739SC,cs_ticket,customer_complaint,2026-12-02T05:52:00Z,Fourth call today. If the parts aren't here by 3 we're cancelling the account.,delay
+TRK-U6DX7M,cs_ticket,customer_contact,2026-12-02T06:02:00Z,"The house number on my order is wrong: it's 4806 Evan Viaduct, not 4608. Please fix it before the driver comes.",wrong_address

@@ -699,15 +699,16 @@ def update_case(exception_id: int, now: str, **fields) -> Stmt:
 # Their guards are WHERE clauses instead: a stale result changes no rows.
 
 
-def insert_ticket(order_id: int, staff_id: int, category: str, customer_text: str, now: str,
-                  exception_id: int | None = None) -> Stmt:
-    """A ticket typed in by staff. exception_id None: the order's open case, opened
-    earlier in the same batch (its id isn't known yet)."""
+def insert_ticket(order_id: int, staff_id: int | None, category: str, customer_text: str, now: str,
+                  exception_id: int | None = None, imported_batch_id: int | None = None) -> Stmt:
+    """A ticket typed in by staff (staff_id), or imported from a CSV file (imported_batch_id).
+    exception_id None: the order's open case, opened earlier in the same batch (its id isn't known yet)."""
     case_sql = "?" if exception_id is not None else "(SELECT id FROM exceptions WHERE order_id = ? AND status != 'resolved')"
     return Stmt(
-        "INSERT INTO tickets (order_id, exception_id, staff_id, category, customer_text, created_at)"
-        f" VALUES (?, {case_sql}, ?, ?, ?, ?)",
-        (order_id, exception_id if exception_id is not None else order_id, staff_id, category, customer_text, now),
+        "INSERT INTO tickets (order_id, exception_id, staff_id, imported_batch_id, category, customer_text, created_at)"
+        f" VALUES (?, {case_sql}, ?, ?, ?, ?, ?)",
+        (order_id, exception_id if exception_id is not None else order_id, staff_id, imported_batch_id, category,
+         customer_text, now),
     )
 
 

@@ -78,7 +78,7 @@ EVENT_TYPES = {
     "store": ("order_placed",),
     "driver_app": ("out_for_delivery", "delivered", "not_delivered"),
     "carrier_portal": ("picked_up", "pickup_missed", "in_transit", "delay_reported", "damaged", "delivered"),
-    "cs_ticket": ("customer_contact",),
+    "cs_ticket": ("customer_contact", "customer_complaint"),  # CSV ticket rows; stored as tickets, not events
     "system": ("returned_to_sender", "reshipped"),
 }
 
@@ -150,6 +150,7 @@ EVENT_LABELS = {
     "delay_reported": "Delay reported",
     "damaged": "Damaged in transit",
     "customer_contact": "Customer contact",
+    "customer_complaint": "Customer complaint",
     "returned_to_sender": "Returned to sender",
     "reshipped": "Reshipped",
 }

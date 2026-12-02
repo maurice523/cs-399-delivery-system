@@ -13,8 +13,10 @@ Planted patterns, for the dashboard to reveal:
 - Tri-State Couriers misses pickups on Friday afternoons.
 
 Seeded orders are all finished (completed) except those behind the cases in
-seed_data.RECENT_CASES. Seeded data has no assignment or delivery rows: what
-the drivers did is in shipment_events.
+seed_data.RECENT_CASES and the contract-carrier orders in seed_data.IN_TRANSIT_ORDERS.
+Those two lists have fixed tracking numbers (the sample CSV files use them); the
+history's are drawn at random. Seeded data has no assignment or delivery rows:
+what the drivers did is in shipment_events.
 """
 
 import json
@@ -143,7 +145,7 @@ class _Builder:
         self.staff = staff_ids
         self.rng = random.Random(RANDOM_SEED)
         self.rows: dict[str, list[dict]] = {t: [] for t in DATA_TABLES}
-        self.taken = set(taken_tracking)
+        self.taken = set(taken_tracking) | set(data.FIXED_TRACKING)
         self.last_event: dict[int, str] = {}  # order id -> time of its latest event
 
     # --- helpers ---------------------------------------------------------------
@@ -191,13 +193,16 @@ class _Builder:
         self.last_event[order_id] = max(when, self.last_event.get(order_id, when))
 
     def add_order(self, route: dict, city: str, customer: dict, package: str | None,
-                  created: datetime, promised: datetime, status: str) -> dict:
+                  created: datetime, promised: datetime, status: str, tracking: str | None = None) -> dict:
+        """An order and its order_placed event. `tracking` fixes the tracking number; a random one
+        is drawn anyway, so the random sequence (and so the rest of the data) stays the same."""
         if package is None:
             package, low, high = self.rng.choice(data.PACKAGES)
         else:
             low, high = next((lo, hi) for name, lo, hi in data.PACKAGES if name == package)
+        drawn = self.tracking()
         order = {
-            "tracking_number": self.tracking(), "customer_name": customer["name"],
+            "tracking_number": tracking or drawn, "customer_name": customer["name"],
             "customer_phone": customer["phone"], "address": self.address(), "city": city,
             "package_description": package, "weight_kg": round(self.rng.uniform(low, high), 1),
             "status": status, "created_at": to_iso(created), "updated_at": to_iso(created),
@@ -492,7 +497,7 @@ class _Builder:
         customer = CUSTOMERS[spec["customer_id"]]
         created = ago(spec["created_h"])
         order = self.add_order(route, spec["city"], customer, spec["package"], created,
-                               self.now + timedelta(hours=spec["promised_h"]), spec["order_status"])
+                               self.now + timedelta(hours=spec["promised_h"]), spec["order_status"], spec["tracking"])
         driver_scored = data.driver_note(spec["driver_note"]) if spec.get("driver_note") else None
         for source, event_type, hours, note in spec["events"]:
             if event_type == "not_delivered" and driver_scored:
@@ -506,6 +511,16 @@ class _Builder:
         self.add_case(order, spec["type"], spec["detected_by"], ago(spec["detected_h"]), driver_scored, tickets,
                       actions, spec["status"], spec.get("owner"), spec.get("waiting_on"), spec.get("outcome"),
                       resolved, messages)
+
+    def in_transit(self) -> None:
+        """Contract-carrier orders on their way with nothing wrong yet (pending, no case)."""
+        for spec in data.IN_TRANSIT_ORDERS:
+            created = self.now - timedelta(hours=spec["created_h"])
+            order = self.add_order(ROUTES[spec["route"]], spec["city"], CUSTOMERS[spec["customer_id"]], spec["package"],
+                                   created, self.now + timedelta(hours=spec["promised_h"]), "pending", spec["tracking"])
+            for source, event_type, hours, note in spec["events"]:
+                self.event(order["id"], source, event_type, self.now - timedelta(hours=hours), note)
+            order["updated_at"] = self.last_event[order["id"]]
 
     # --- carrier files ------------------------------------------------------------
 
@@ -542,5 +557,6 @@ def build(now: datetime, staff_ids: dict[str, int], taken_tracking: set[str] = f
     builder = _Builder(now.astimezone(timezone.utc).replace(microsecond=0), staff_ids, taken_tracking)
     builder.history()
     builder.recent()
+    builder.in_transit()
     builder.import_batches()
     return builder.rows

@@ -146,7 +146,7 @@ def test_manager_assigns_unassigns_and_reassigns(fleet_client, fleet_db):
 
 def test_manager_requeues_a_failed_order(client, db):
     delivery = services.start_delivery(db, 1)[0]
-    services.report_result(db, 1, delivery["id"], success=False, reason="Door locked")
+    services.report_result(db, 1, delivery["id"], success=False, reason="Door locked", reason_code="nobody_home")
     log_in(client, "jamal@demo.test")
     review = [o for o in client.get("/api/orders", params={"status": "under-review"}).json() if o["tracking_number"] in DEMO_TRACKING]
     assert len(review) == 1
@@ -178,7 +178,7 @@ def test_driver_runs_a_full_delivery_through_the_api(client, db):
 
     board = client.post(f"/api/deliveries/{first}/result", json={"success": True}).json()
     assert len(board["out_for_delivery"]) == 2 and board["history"][0]["outcome"] == "success"
-    board = client.post(f"/api/deliveries/{second}/result", json={"success": False, "reason": "No one home"}).json()
+    board = client.post(f"/api/deliveries/{second}/result", json={"success": False, "reason": "No one home", "reason_code": "nobody_home"}).json()
     assert board["history"][0]["failure_reason"] == "No one home"
     board = client.post(f"/api/deliveries/{third}/result", json={"success": True}).json()
 
@@ -200,7 +200,7 @@ def test_driver_errors(client):
     assert again.status_code == 409 and "already out" in again.json()["detail"]
     assert client.post("/api/deliveries/999/result", json={"success": True}).status_code == 404
     assert client.post("/api/deliveries/1/result", json={}).status_code == 422
-    too_long = client.post("/api/deliveries/1/result", json={"success": False, "reason": "x" * 501})
+    too_long = client.post("/api/deliveries/1/result", json={"success": False, "reason": "x" * 501, "reason_code": "other"})
     assert too_long.status_code == 422
 
 
@@ -229,7 +229,7 @@ def test_store_creates_an_order_without_logging_in(fleet_client, fleet_db):
     assert response.status_code == 201
     body = response.json()
     assert body["tracking_number"].startswith("TRK-") and body["status"] == "assigned"
-    assert set(body) == {"id", "tracking_number", "status"}
+    assert set(body) == {"id", "tracking_number", "status", "promised_by"}
     assert repo.get_order(fleet_db, body["id"])["customer_name"] == "Test Customer"
 
 
@@ -327,7 +327,7 @@ def test_reset_demo_puts_the_starting_orders_back(client, db):
     # Make a mess: a driver starts and fails a delivery, and the store sends one more order.
     log_in(client, "driver1@demo.test")
     deliveries = client.post("/api/me/start-delivery").json()["out_for_delivery"]
-    client.post(f"/api/deliveries/{deliveries[0]['delivery_id']}/result", json={"success": False, "reason": "x"})
+    client.post(f"/api/deliveries/{deliveries[0]['delivery_id']}/result", json={"success": False, "reason": "x", "reason_code": "other"})
     intake(client)
     client.cookies.clear()
 

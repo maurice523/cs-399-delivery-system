@@ -66,8 +66,8 @@ def test_seed_has_30_days_of_history(db):
     oldest = sync_db(db).first("SELECT MIN(created_at) AS t FROM orders")["t"]
     days = (datetime.now(timezone.utc) - datetime.fromisoformat(oldest.replace("Z", "+00:00"))).days
     assert days in (30, 31)
-    every_order_has_an_event = count(db, "SELECT id FROM orders WHERE id NOT IN (SELECT order_id FROM shipment_events)")
-    assert every_order_has_an_event == 20  # only the live demo orders have none yet
+    without_events = count(db, "SELECT id FROM orders WHERE id NOT IN (SELECT order_id FROM shipment_events)")
+    assert without_events == 0  # the live demo orders have their order_placed event too
 
 
 def test_about_one_order_in_eight_has_an_exception(db):

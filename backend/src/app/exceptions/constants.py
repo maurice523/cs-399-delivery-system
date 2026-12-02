@@ -4,8 +4,18 @@ grow (event types, action types, rule names) are only checked here."""
 
 STAFF_ROLES = ("manager", "dispatcher", "customer_service")
 SEGMENTS = ("key_account", "business", "occasional")
+SEGMENT_LABELS = {"key_account": "Key account", "business": "Business", "occasional": "Occasional"}
 
 TYPES = ("delay", "failed_attempt", "wrong_address", "damaged", "refused", "missed_pickup", "other")
+TYPE_LABELS = {
+    "delay": "Delay",
+    "failed_attempt": "Failed attempt",
+    "wrong_address": "Wrong address",
+    "damaged": "Damaged",
+    "refused": "Refused",
+    "missed_pickup": "Missed pickup",
+    "other": "Other",
+}
 STATUSES = ("open", "in_progress", "waiting", "resolved")
 WAITING_ON = ("customer", "carrier")
 OUTCOMES = (
@@ -34,6 +44,17 @@ DRIVER_REASONS = {
     "refused": "refused",
     "other": "other",
 }
+DRIVER_REASON_LABELS = {
+    "nobody_home": "Nobody home",
+    "wrong_address": "Wrong address",
+    "damaged": "Damaged",
+    "refused": "Refused",
+    "other": "Other",
+}
+
+# Order statuses in which the goods are still on their way: the delay rule watches these.
+# (under-review already has a case from the failed attempt; completed is delivered.)
+IN_TRANSIT = ("pending", "assigned", "out-for-delivery")
 
 # A ticket's category is the case type it opens (or attaches to).
 TICKET_CATEGORIES = ("delay", "failed_attempt", "wrong_address", "damaged", "other")

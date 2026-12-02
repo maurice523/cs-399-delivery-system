@@ -5,7 +5,7 @@ Reads take a Database and return plain dicts. Writes return Stmt objects
 """
 
 from app.db import Database, Stmt
-from app.exceptions.constants import STAFF_ROLES
+from app.exceptions.constants import IN_TRANSIT, RULE_PAST_PROMISED_BY, STAFF_ROLES
 
 # A driver's load: orders waiting for them (assigned) and orders on the road.
 DRIVER_COLUMNS = """
@@ -88,7 +88,7 @@ async def driver_orders(db: Database, driver_id: int, status: str) -> list[dict]
 
 async def driver_history(db: Database, driver_id: int, limit: int = 10) -> list[dict]:
     return await db.all(
-        "SELECT dl.id AS delivery_id, dl.outcome, dl.failure_reason, dl.finished_at,"
+        "SELECT dl.id AS delivery_id, dl.outcome, dl.failure_reason, dl.reason_code, dl.finished_at,"
         " o.id, o.tracking_number, o.customer_name, o.address, o.city, o.package_description"
         " FROM deliveries dl JOIN orders o ON o.id = dl.order_id"
         " WHERE dl.driver_id = ? AND dl.finished_at IS NOT NULL"
@@ -176,6 +176,66 @@ async def open_deliveries(db: Database, driver_id: int) -> list[dict]:
     return await db.all(
         "SELECT * FROM deliveries WHERE driver_id = ? AND finished_at IS NULL ORDER BY id",
         (driver_id,),
+    )
+
+
+async def get_customer(db: Database, customer_id: int) -> dict | None:
+    return await db.first("SELECT * FROM customers WHERE id = ?", (customer_id,))
+
+
+# --- Exceptions (cases) -------------------------------------------------------
+
+_IN_TRANSIT_SQL = ", ".join(f"'{status}'" for status in IN_TRANSIT)
+
+# No case on the order has been open since its deadline passed: none is open now,
+# and none was resolved after the deadline. Once someone has handled the order
+# since it went late, the delay rule leaves it alone.
+_NOT_HANDLED_SINCE_DEADLINE = (
+    "NOT EXISTS (SELECT 1 FROM exceptions e WHERE e.order_id = o.id"
+    " AND (e.status != 'resolved' OR e.resolved_at >= o.promised_by))"
+)
+
+
+async def open_case_for_order(db: Database, order_id: int) -> dict | None:
+    """The order's one open (not resolved) case, if it has one."""
+    return await db.first("SELECT * FROM exceptions WHERE order_id = ? AND status != 'resolved'", (order_id,))
+
+
+async def delay_candidates(db: Database, now: str) -> list[dict]:
+    """Orders still on their way after their deadline that no case covers yet (see detect.past_promised_by)."""
+    return await db.all(
+        f"SELECT o.* FROM orders o WHERE o.status IN ({_IN_TRANSIT_SQL})"
+        f" AND o.promised_by IS NOT NULL AND o.promised_by < ? AND {_NOT_HANDLED_SINCE_DEADLINE}"
+        " ORDER BY o.promised_by, o.id",
+        (now,),
+    )
+
+
+async def queue_cases(db: Database, resolved_since: str) -> list[dict]:
+    """Every case not resolved, plus those resolved at or after `resolved_since`, with
+    what the queue and the priority score need from the order, customer, route and owner.
+
+    delivered_at is when a completed order arrived: its last `delivered` event,
+    or the order's last update for orders from before the event stream.
+    """
+    return await db.all(
+        "SELECT e.*,"
+        " o.tracking_number, o.status AS order_status, o.promised_by, o.city, o.state,"
+        " o.customer_id, COALESCE(c.name, o.customer_name) AS customer_name, c.segment,"
+        " r.code AS route_code, ca.name AS carrier_name, ca.kind AS carrier_kind,"
+        " s.name AS owner_name,"
+        " CASE WHEN o.status = 'completed' THEN COALESCE("
+        "   (SELECT MAX(se.occurred_at) FROM shipment_events se"
+        "     WHERE se.order_id = o.id AND se.event_type = 'delivered'), o.updated_at) END AS delivered_at"
+        " FROM exceptions e"
+        " JOIN orders o ON o.id = e.order_id"
+        " LEFT JOIN customers c ON c.id = o.customer_id"
+        " LEFT JOIN routes r ON r.id = o.route_id"
+        " LEFT JOIN carriers ca ON ca.id = r.carrier_id"
+        " LEFT JOIN staff s ON s.id = e.owner_id"
+        " WHERE e.status != 'resolved' OR e.resolved_at >= ?"
+        " ORDER BY e.detected_at, e.id",
+        (resolved_since,),
     )
 
 
@@ -359,10 +419,114 @@ def start_delivery(assigned_order_id: int, order_id: int, driver_id: int, now: s
     )
 
 
-def finish_delivery(delivery_id: int, outcome: str, failure_reason: str | None, now: str) -> Stmt:
+def finish_delivery(
+    delivery_id: int, outcome: str, failure_reason: str | None, now: str, reason_code: str | None = None
+) -> Stmt:
     return Stmt(
-        "UPDATE deliveries SET finished_at = ?, outcome = ?, failure_reason = ? WHERE id = ?",
-        (now, outcome, failure_reason, delivery_id),
+        "UPDATE deliveries SET finished_at = ?, outcome = ?, failure_reason = ?, reason_code = ? WHERE id = ?",
+        (now, outcome, failure_reason, reason_code, delivery_id),
+    )
+
+
+# --- Event stream and case writes ------------------------------------------------
+
+
+def insert_event(order_id: int, source: str, event_type: str, at: str, note: str | None = None) -> Stmt:
+    return Stmt(
+        "INSERT INTO shipment_events (order_id, source, event_type, occurred_at, note) VALUES (?, ?, ?, ?, ?)",
+        (order_id, source, event_type, at, note),
+    )
+
+
+def insert_event_for_tracking(tracking_number: str, source: str, event_type: str, at: str, note: str | None = None) -> Stmt:
+    """An event for an order inserted earlier in the same batch, so its id isn't known yet."""
+    return Stmt(
+        "INSERT INTO shipment_events (order_id, source, event_type, occurred_at, note)"
+        " SELECT id, ?, ?, ?, ? FROM orders WHERE tracking_number = ?",
+        (source, event_type, at, note, tracking_number),
+    )
+
+
+def require_no_open_case(order_id: int) -> Stmt:
+    """The order still has no open case (we read none). The unique index is the second net."""
+    return require("NOT EXISTS (SELECT 1 FROM exceptions WHERE order_id = ? AND status != 'resolved')", (order_id,))
+
+
+def open_case(order_id: int, case_type: str, detected_by: str, note: str, now: str,
+              driver_text: str | None = None) -> list[Stmt]:
+    """A new open case and the "opened" line of its history. Put require_no_open_case first.
+
+    The history row finds the case through the order (one open case per order),
+    because its id isn't known until the batch runs.
+    """
+    return [
+        Stmt(
+            "INSERT INTO exceptions (order_id, type, status, detected_at, detected_by, driver_text,"
+            " driver_sentiment_status, version, updated_at) VALUES (?, ?, 'open', ?, ?, ?, 'none', 1, ?)",
+            (order_id, case_type, now, detected_by, driver_text, now),
+        ),
+        Stmt(
+            "INSERT INTO exception_actions (exception_id, staff_id, action_type, note, from_status, to_status, created_at)"
+            " SELECT id, NULL, 'opened', ?, NULL, 'open', ? FROM exceptions WHERE order_id = ? AND status != 'resolved'",
+            (note, now, order_id),
+        ),
+    ]
+
+
+def open_delay_case(order_id: int, note: str, now: str) -> list[Stmt]:
+    """Open a delay case only if the order still qualifies when the batch runs.
+
+    Conditional inserts instead of a guard: two queue reads racing each other
+    simply add nothing the second time, so reading the queue never fails.
+    """
+    return [
+        Stmt(
+            "INSERT INTO exceptions (order_id, type, status, detected_at, detected_by, version, updated_at)"
+            f" SELECT o.id, 'delay', 'open', ?, '{RULE_PAST_PROMISED_BY}', 1, ? FROM orders o"
+            f" WHERE o.id = ? AND o.status IN ({_IN_TRANSIT_SQL}) AND o.promised_by IS NOT NULL AND o.promised_by < ?"
+            f" AND {_NOT_HANDLED_SINCE_DEADLINE}",
+            (now, now, order_id, now),
+        ),
+        Stmt(
+            "INSERT INTO exception_actions (exception_id, staff_id, action_type, note, from_status, to_status, created_at)"
+            " SELECT e.id, NULL, 'opened', ?, NULL, 'open', ? FROM exceptions e"
+            f" WHERE e.order_id = ? AND e.status != 'resolved' AND e.detected_by = '{RULE_PAST_PROMISED_BY}'"
+            " AND NOT EXISTS (SELECT 1 FROM exception_actions a WHERE a.exception_id = e.id AND a.action_type = 'opened')",
+            (note, now, order_id),
+        ),
+    ]
+
+
+def add_case_action(exception_id: int, staff_id: int | None, action_type: str, note: str | None, now: str,
+                    from_status: str | None = None, to_status: str | None = None) -> Stmt:
+    """One line of a case's history. staff_id None: the system wrote it."""
+    return Stmt(
+        "INSERT INTO exception_actions (exception_id, staff_id, action_type, note, from_status, to_status, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (exception_id, staff_id, action_type, note, from_status, to_status, now),
+    )
+
+
+# Columns a signal attaching to an open case may change.
+CASE_SIGNAL_COLUMNS = (
+    "type",
+    "driver_text",
+    "driver_sentiment",
+    "driver_sentiment_label",
+    "driver_sentiment_scores",
+    "driver_sentiment_status",
+)
+
+
+def update_case(exception_id: int, now: str, **fields) -> Stmt:
+    """Change a case and add 1 to its version. Put require_exception_version first."""
+    unknown = set(fields) - set(CASE_SIGNAL_COLUMNS)
+    if unknown:
+        raise ValueError(f"not a case column this can change: {sorted(unknown)}")
+    sets = "".join(f"{column} = ?, " for column in fields)
+    return Stmt(
+        f"UPDATE exceptions SET {sets}version = version + 1, updated_at = ? WHERE id = ?",
+        (*fields.values(), now, exception_id),
     )
 
 

@@ -186,7 +186,7 @@ def test_success_completes_the_order(db):
 
 def test_failure_sends_the_order_to_review_with_the_reason(db):
     delivery = services.start_delivery(db, 1)[0]
-    order = services.report_result(db, 1, delivery["id"], success=False, reason="  Nobody home  ")
+    order = services.report_result(db, 1, delivery["id"], success=False, reason="  Nobody home  ", reason_code="nobody_home")
     assert order["status"] == "under-review"
     row = repo.get_delivery(db, delivery["id"])
     assert row["outcome"] == "failed" and row["failure_reason"] == "Nobody home"
@@ -194,7 +194,7 @@ def test_failure_sends_the_order_to_review_with_the_reason(db):
 
 def test_failure_without_a_reason_is_fine(db):
     delivery = services.start_delivery(db, 1)[0]
-    services.report_result(db, 1, delivery["id"], success=False, reason="   ")
+    services.report_result(db, 1, delivery["id"], success=False, reason="   ", reason_code="nobody_home")
     assert repo.get_delivery(db, delivery["id"])["failure_reason"] is None
 
 
@@ -208,7 +208,7 @@ def test_reporting_twice_is_refused(db):
     delivery = services.start_delivery(db, 1)[0]
     services.report_result(db, 1, delivery["id"], success=True)
     with pytest.raises(ConflictError, match="already reported"):
-        services.report_result(db, 1, delivery["id"], success=False)
+        services.report_result(db, 1, delivery["id"], success=False, reason_code="nobody_home")
     assert status_of(db, delivery["order_id"]) == "completed"
 
 
@@ -227,7 +227,7 @@ def test_driver_is_refilled_only_after_finishing_the_run(db):
     oldest_pending = [o["id"] for o in repo.pending_orders(db)][:3]
 
     services.report_result(db, 1, first["id"], success=True)
-    services.report_result(db, 1, second["id"], success=False, reason="Wrong address")
+    services.report_result(db, 1, second["id"], success=False, reason="Wrong address", reason_code="wrong_address")
     assert count_by_status(db)["pending"] == 8  # still out with one order: no refill yet
     assert repo.get_driver_with_load(db, 1)["assigned_count"] == 0
 
@@ -342,7 +342,7 @@ def test_a_driver_out_on_delivery_gets_no_new_orders(fleet_db):
 
 def test_a_failed_order_goes_back_through_the_cycle(db):
     delivery = services.start_delivery(db, 1)[0]
-    services.report_result(db, 1, delivery["id"], success=False, reason="Door locked")
+    services.report_result(db, 1, delivery["id"], success=False, reason="Door locked", reason_code="nobody_home")
     order_id = delivery["order_id"]
     assert status_of(db, order_id) == "under-review"
     # Driver 1 still has two out, so everyone is busy or full and the order waits.
@@ -385,7 +385,7 @@ def test_report_with_a_stale_read_is_refused_by_the_database(db, monkeypatch):
     services.report_result(db, 1, delivery["id"], success=True)  # ...but a double click already finished it
     monkeypatch.setattr(real_repo, "get_delivery", _returns(stale))
     with pytest.raises(ConflictError):
-        services.report_result(db, 1, delivery["id"], success=False)
+        services.report_result(db, 1, delivery["id"], success=False, reason_code="nobody_home")
     assert status_of(db, delivery["order_id"]) == "completed"
 
 

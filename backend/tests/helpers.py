@@ -55,5 +55,6 @@ def order_in_state(db, state: str) -> dict:
     if state == "out-for-delivery":
         return repo.get_order(db, order["id"])
     if state in ("completed", "under-review"):
-        return services.report_result(db, driver_id, delivery["id"], success=(state == "completed"), reason="x")
+        return services.report_result(db, driver_id, delivery["id"], success=(state == "completed"),
+                                     reason="x", reason_code=None if state == "completed" else "nobody_home")
     raise ValueError(state)

@@ -24,6 +24,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from app import seed_data as data
 from app.db import Stmt, to_iso
 from app.exceptions.constants import (
+    DRIVER_REASON_LABELS,
     DRIVER_REASONS,
     RULE_CARRIER_EVENT,
     RULE_CUSTOMER_TICKET,
@@ -66,10 +67,7 @@ TICKET_CATEGORY = {
 }
 DRIVER_TEXT_CHANCE = 0.75  # the rest picked a reason but wrote nothing
 REASON_FOR_TYPE = {case_type: reason for reason, case_type in DRIVER_REASONS.items()}
-REASON_LABELS = {
-    "nobody_home": "Nobody home", "wrong_address": "Wrong address", "damaged": "Damaged",
-    "refused": "Refused", "other": "Other",
-}
+REASON_LABELS = DRIVER_REASON_LABELS
 
 # Hours from detection to resolution (key accounts get 60% of it).
 RESOLVE_HOURS = {

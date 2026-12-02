@@ -1,20 +1,29 @@
-"""Business rules: order status changes and auto-assignment.
+"""Business rules: order status changes and auto-assignment, and the driver and
+store signals that feed the exception cases.
 
 Every action follows read -> decide (plain Python) -> write (one db.batch).
 If the batch hits a database rule because something changed in between,
 nothing is saved and we either re-plan or report a conflict.
+
+The dispatch flow is the simulated transportation system: what drivers and the
+store do is written to shipment_events, and a failed delivery opens (or
+updates) the order's exception case in the same batch.
 """
 
 import secrets
 from datetime import datetime, timedelta, timezone
 
 from app import repo, seed_data, seed_history
-from app.db import ConflictError, Database, Stmt, now_iso, to_iso
+from app.db import ConflictError, Database, DatabaseConflict, Stmt, now_iso, to_iso
 from app.demo_orders import DEMO_ORDERS
+from app.exceptions import cases
+from app.exceptions.constants import DRIVER_REASON_LABELS
+from app.local_time import next_business_day_deadline
 
 TRACKING_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L
 AUTO_ASSIGN_ATTEMPTS = 3
 TRACKING_ATTEMPTS = 5
+REPORT_ATTEMPTS = 3
 
 
 class NotFoundError(Exception):
@@ -88,14 +97,26 @@ async def _driver(db: Database, driver_id: int) -> dict:
 
 
 async def create_order(db: Database, fields: dict) -> dict:
-    """Store a new pending order (the store's intake), then auto-assign.
+    """Store a new pending order (the store's intake) and its order_placed event, then auto-assign.
 
-    `fields` holds the six customer fields; tracking number and status are ours.
+    `fields` holds the six customer fields, plus an optional customer_id and
+    promised_by (an aware datetime). Without a deadline the order is due at 5 PM
+    Eastern on the next business day. Tracking number and status are ours.
     """
+    now = datetime.now(timezone.utc)
+    promised_by = fields.get("promised_by") or next_business_day_deadline(now)
+    fields = {**fields, "promised_by": to_iso(promised_by)}
     for _ in range(TRACKING_ATTEMPTS):
         order = {**fields, "tracking_number": new_tracking_number()}
         try:
-            result = (await db.batch([repo.insert_order(order, now_iso())]))[0]
+            result = (
+                await db.batch(
+                    [
+                        repo.insert_order(order, to_iso(now)),
+                        repo.insert_event_for_tracking(order["tracking_number"], "store", "order_placed", to_iso(now)),
+                    ]
+                )
+            )[0]
             break
         except ConflictError as exc:
             if "orders.tracking_number" not in str(exc):
@@ -156,17 +177,29 @@ async def unassign_order(db: Database, order_id: int) -> dict:
     return await repo.get_order(db, order_id)
 
 
-async def requeue_order(db: Database, order_id: int) -> dict:
-    """Manager: send an under-review order back to pending, then auto-assign."""
+async def requeue_order(db: Database, order_id: int, staff_id: int | None = None) -> dict:
+    """Send an under-review order back to pending, then auto-assign: a redelivery.
+
+    A failed delivery is held under review while its case decides what happens
+    next. Requeueing is that decision, so it is logged on the order's open case
+    as a scheduled redelivery (by `staff_id`), in the same batch. The case stays
+    open until someone resolves it.
+    """
     order = await _order(db, order_id)
     if order["status"] != "under-review":
         raise ConflictError(f"order is {order['status']}; only under-review orders can be returned to pending")
-    await db.batch(
-        [
-            repo.require_order_status(order_id, "under-review"),
-            repo.set_order_status(order_id, "pending", now_iso()),
+    case = await repo.open_case_for_order(db, order_id)
+    now = now_iso()
+    guards = [repo.require_order_status(order_id, "under-review")]
+    writes = [repo.set_order_status(order_id, "pending", now)]
+    if case:
+        guards.append(repo.require_exception_version(case["id"], case["version"]))
+        writes += [
+            repo.update_case(case["id"], now),
+            repo.add_case_action(case["id"], staff_id, "scheduled_redelivery",
+                                 "Order sent back to dispatch for a redelivery.", now),
         ]
-    )
+    await db.batch(guards + writes)
     await auto_assign(db)
     return await repo.get_order(db, order_id)
 
@@ -185,32 +218,72 @@ async def start_delivery(db: Database, driver_id: int) -> list[dict]:
     for row in waiting:
         stmts.append(repo.start_delivery(row["assigned_order_id"], row["order_id"], driver_id, now))
         stmts.append(repo.set_order_status(row["order_id"], "out-for-delivery", now))
+        stmts.append(repo.insert_event(row["order_id"], "driver_app", "out_for_delivery", now))
     await db.batch(stmts)
     return await repo.open_deliveries(db, driver_id)
 
 
-async def report_result(db: Database, driver_id: int, delivery_id: int, success: bool, reason: str | None = None) -> dict:
-    """Driver: report one delivery. Success completes the order; failure sends it to review.
+async def report_result(
+    db: Database,
+    driver_id: int,
+    delivery_id: int,
+    success: bool,
+    reason: str | None = None,
+    reason_code: str | None = None,
+) -> dict:
+    """Driver: report one delivery.
+
+    Delivered: the order is completed, and an open case on it logs the delivery
+    (with how late it was) for a dispatcher to resolve.
+
+    Not delivered: `reason_code` (one of DRIVER_REASONS) is required and
+    `reason` is the driver's own words. The order goes under review (held for its
+    case), and the order's case is opened, or the open one updated, in the same
+    batch as the delivery result and the shipment event. If that case changed
+    under us (someone else just opened or edited it), we read again and retry.
 
     Reporting the last order does not free the driver: they stay on their run
     until they press Finish delivery (finish_delivery), so no new orders arrive yet.
     """
-    delivery = await repo.get_delivery(db, delivery_id)
-    if delivery is None or delivery["driver_id"] != driver_id:
-        raise NotFoundError(f"delivery {delivery_id} not found")  # same answer for someone else's delivery
-    if delivery["finished_at"] is not None:
-        raise ConflictError("this delivery was already reported")
-
-    now = now_iso()
+    if not success and reason_code not in DRIVER_REASON_LABELS:
+        raise ValueError("Not delivered needs a reason_code")
     reason = (reason or "").strip() or None
-    await db.batch(
-        [
-            repo.require_open_delivery(delivery_id),
-            repo.finish_delivery(delivery_id, "success" if success else "failed", None if success else reason, now),
-            repo.end_assignment_by_id(delivery["assigned_order_id"]),
-            repo.set_order_status(delivery["order_id"], "completed" if success else "under-review", now),
-        ]
-    )
+    if success:
+        reason, reason_code = None, None
+
+    for attempt in range(REPORT_ATTEMPTS):
+        delivery = await repo.get_delivery(db, delivery_id)
+        if delivery is None or delivery["driver_id"] != driver_id:
+            raise NotFoundError(f"delivery {delivery_id} not found")  # same answer for someone else's delivery
+        if delivery["finished_at"] is not None:
+            raise ConflictError("this delivery was already reported")
+        order = await _order(db, delivery["order_id"])
+        case = await repo.open_case_for_order(db, order["id"])
+
+        moment = datetime.now(timezone.utc).replace(microsecond=0)
+        now = to_iso(moment)
+        if success:
+            case_guards, case_writes = cases.delivered(order, case, moment)
+            event = repo.insert_event(order["id"], "driver_app", "delivered", now)
+        else:
+            case_guards, case_writes = cases.failed_delivery(order["id"], case, reason_code, reason, now)
+            event = repo.insert_event(order["id"], "driver_app", "not_delivered", now,
+                                      reason or DRIVER_REASON_LABELS[reason_code])
+        try:
+            await db.batch(
+                [repo.require_open_delivery(delivery_id), *case_guards]
+                + [
+                    repo.finish_delivery(delivery_id, "success" if success else "failed", reason, now, reason_code),
+                    repo.end_assignment_by_id(delivery["assigned_order_id"]),
+                    repo.set_order_status(order["id"], "completed" if success else "under-review", now),
+                    event,
+                    *case_writes,
+                ]
+            )
+            break
+        except DatabaseConflict:
+            if attempt == REPORT_ATTEMPTS - 1:
+                raise
     return await repo.get_order(db, delivery["order_id"])
 
 
@@ -251,6 +324,7 @@ def demo_order_stmts(now: datetime | None = None) -> list[Stmt]:
         order = {**demo, "created_at": to_iso(created), "route_id": route["id"], "state": route["state"],
                  "promised_by": to_iso(promised)}
         stmts.append(repo.insert_order(order, order["created_at"]))
+        stmts.append(repo.insert_event_for_tracking(order["tracking_number"], "store", "order_placed", order["created_at"]))
     return stmts
 
 

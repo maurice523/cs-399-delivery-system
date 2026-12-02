@@ -56,14 +56,15 @@ async def unassign(order_id: int, db: Database = Depends(get_db)):
 
 
 @router.post("/orders/{order_id}/requeue", response_model=OrderOut)
-async def requeue(order_id: int, db: Database = Depends(get_db)):
-    await services.requeue_order(db, order_id)
+async def requeue(order_id: int, user: User = Depends(require_manager), db: Database = Depends(get_db)):
+    """Under review -> pending, logged on the order's open case as a scheduled redelivery."""
+    await services.requeue_order(db, order_id, user.id)
     return await detailed(db, order_id)
 
 
 @router.post("/orders/reset-demo", response_model=ResetOut)
 async def reset_demo(db: Database = Depends(get_db)):
-    """Back to the starting data: 20 demo orders, 12 assigned and 8 pending. Deletes all other orders."""
+    """Back to the starting data: the history, its cases, and 20 live orders (12 assigned, 8 pending)."""
     return await services.reset_demo_orders(db)
 
 

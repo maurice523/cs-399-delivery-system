@@ -39,3 +39,4 @@ backend/seed.sql
 
 # Project docs (kept local, not tracked)
 docs/
+.claude/worktrees/

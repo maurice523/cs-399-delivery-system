@@ -137,6 +137,27 @@ def insert_stmts(rows: dict[str, list[dict]], or_ignore: bool = False) -> list[S
     return stmts
 
 
+
+def seeded_update(case_type: str, customer: dict, tracking: str, owner_name: str | None, actions: list,
+                  at: datetime, waiting_on: str | None, outcome: str | None) -> str:
+    """The customer update the template would have drafted at `at` (exceptions/messages.py),
+    from the case's status and history then. The seed doesn't track where the order was
+    at that moment, so the draft gives no ETA or delivery news."""
+    # Imported here: services imports this module, and messages imports the case workspace,
+    # which imports services.
+    from app.exceptions import messages
+
+    done = sorted((a for a in actions if a[0] <= at), key=lambda a: a[0])
+    status = next((a[4] for a in reversed(done) if a[4]), "open")
+    case = {
+        "type": case_type, "status": status, "outcome": outcome,
+        "waiting_on": (waiting_on or "customer") if status == "waiting" else None,
+        "customer_name": customer["name"], "segment": customer["segment"], "tracking_number": tracking,
+        "owner_name": owner_name, "order_status": None, "promised_by": None, "delivered_at": None,
+        "logged_actions": ",".join(a[2] for a in done),
+    }
+    return messages.compose(case, at)["body"]
+
 class _Builder:
     def __init__(self, now: datetime, staff_ids: dict[str, int], taken_tracking: set[str]):
         self.now = now
@@ -246,8 +267,8 @@ class _Builder:
         owner_name = next((s["name"] for s in data.STAFF if s["key"] == owner), None)
         customer = CUSTOMERS[order["customer_id"]]
         for at, staff in messages:
-            body = data.MESSAGE_BODIES[case_type].format(
-                name=customer["name"], tracking=order["tracking_number"], owner=(owner_name or "").split()[0])
+            body = seeded_update(case_type, customer, order["tracking_number"], owner_name, actions, at,
+                                 waiting_on, outcome)
             self.add("customer_messages", exception_id=case_id, staff_id=self.staff[staff], body=body,
                      created_at=to_iso(at))
             log.append((at, staff, "message_sent", "Customer update sent", None, None))

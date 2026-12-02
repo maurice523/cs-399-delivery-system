@@ -29,7 +29,7 @@ Roles (backend-enforced; the routers also gate assign and type changes):
 from datetime import datetime
 
 from app import repo, sentiment, services
-from app.db import ConflictError, Database, DatabaseConflict, Stmt, to_iso
+from app.db import ConflictError, Database, DatabaseConflict, Result, Stmt, to_iso
 from app.exceptions import queue, recommend, timeline
 from app.exceptions import analysis
 from app.exceptions.constants import (
@@ -38,6 +38,7 @@ from app.exceptions.constants import (
     OUTCOME_LABELS,
     OUTCOMES,
     OWNER_ROLES,
+    STAFF_ROLES,
     STATUS_LABELS,
     TRANSITIONS,
     TYPE_LABELS,
@@ -133,6 +134,7 @@ def permissions(case: dict, user, unanalyzed: bool = False) -> dict:
         "action_types": ["note"] if role not in OWNER_ROLES or resolved else list(WORK_ACTIONS),
         "outcomes": outcomes_for(case) if "resolved" in statuses else [],
         "can_analyze": unanalyzed and sentiment.enabled(),
+        "can_send_update": role in STAFF_ROLES,  # GET .../draft, POST .../messages (any status)
     }
 
 
@@ -198,10 +200,11 @@ async def _case_at(db: Database, exception_id: int, version: int, user, now: dat
 
 
 async def _write(db: Database, case: dict, user, now: datetime, writes: list[Stmt],
-                 guards: list[Stmt] = ()) -> None:
-    """One batch: the version guard first, then any other guards, then the writes."""
+                 guards: list[Stmt] = ()) -> list[Result]:
+    """One batch: the version guard first, then any other guards, then the writes.
+    Returns the batch's results (the guard's first)."""
     try:
-        await db.batch([repo.require_exception_version(case["id"], case["version"]), *guards, *writes])
+        return await db.batch([repo.require_exception_version(case["id"], case["version"]), *guards, *writes])
     except DatabaseConflict:
         fresh = await repo.get_case_row(db, case["id"])
         if fresh is not None and fresh["version"] != case["version"]:

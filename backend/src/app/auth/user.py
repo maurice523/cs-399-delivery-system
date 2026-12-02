@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
-Role = Literal["manager", "driver"]
+Role = Literal["manager", "dispatcher", "customer_service", "driver"]
 
 
 @dataclass(frozen=True)

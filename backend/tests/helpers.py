@@ -1,4 +1,26 @@
+from app.demo_orders import DEMO_ORDERS
 from tests.sync import repo, services, sync_db
+
+DEMO_TRACKING = tuple(d["tracking_number"] for d in DEMO_ORDERS)
+
+# The seed also holds 30 days of history and the cases open right now (seed_history.py).
+# Dispatch tests look only at the live orders: the 20 demo orders and anything created
+# after the first of them (every order, on a database without the demo orders).
+_LIVE = (
+    "created_at >= COALESCE((SELECT MIN(created_at) FROM orders WHERE tracking_number IN ({})), '')"
+).format(", ".join("?" * len(DEMO_TRACKING)))
+
+
+def live_orders(db, status: str | None = None) -> list[dict]:
+    sql, params = f"SELECT * FROM orders WHERE {_LIVE}", DEMO_TRACKING
+    if status is not None:
+        sql, params = sql + " AND status = ?", params + (status,)
+    return sync_db(db).all(sql + " ORDER BY created_at, id", params)
+
+
+def live_counts(db) -> dict[str, int]:
+    rows = sync_db(db).all(f"SELECT status, COUNT(*) AS n FROM orders WHERE {_LIVE} GROUP BY status", DEMO_TRACKING)
+    return {row["status"]: row["n"] for row in rows}
 
 
 def order_fields(**overrides) -> dict:

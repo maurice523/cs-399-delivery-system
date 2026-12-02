@@ -1,7 +1,10 @@
-"""Demo data: manager Jamal, 4 drivers and 20 orders.
+"""Demo data: six staff (manager Jamal, three dispatchers, two customer service),
+4 drivers, 30 days of delivery history with its exception cases, the cases open
+right now, and 20 live orders.
 
-Auto-assign runs once at the end, which leaves 12 orders assigned (3 per
-driver) and 8 pending. A fixed random seed gives the same data every time.
+Auto-assign runs once at the end, which leaves 12 of the live orders assigned
+(3 per driver) and 8 pending. A fixed random seed gives the same data every time.
+The history itself comes from seed_history.py and seed_data.py.
 
     uv run python -m app.seed           # seed only if the database is empty
     uv run python -m app.seed --reset   # wipe everything and seed again
@@ -24,6 +27,7 @@ from app.auth import local
 from app.auth.local import hash_password
 from app.config import settings
 from app.db import Database, local_db
+from app.seed_data import STAFF
 
 RANDOM_SEED = 399
 DRIVER_COUNT = 4
@@ -41,16 +45,29 @@ async def seed(
     manager_email: str = "jamal@demo.test",
     driver_emails: list[str] | None = None,
 ) -> None:
-    """Demo data. With password=None nobody gets a password (Cloudflare Access does the sign-in)."""
+    """Demo data. With password=None nobody gets a password (Cloudflare Access does the sign-in).
+
+    Every demo account shares the one password, so it is hashed once.
+    """
     driver_emails = driver_emails or [f"driver{n}@demo.test" for n in range(1, DRIVER_COUNT + 1)]
-    password_hash = (lambda: hash_password(password)) if password else (lambda: None)
+    shared_hash = hash_password(password) if password else None
+    password_hash = lambda: shared_hash  # noqa: E731
     from faker import Faker  # local only; not installed in the Worker
 
     fake = Faker("en_US")
     fake.seed_instance(RANDOM_SEED)
     rng = random.Random(RANDOM_SEED)
 
-    stmts = [repo.insert_manager("Jamal", manager_email, fake_phone(rng), password_hash())]
+    stmts = [
+        repo.insert_staff(
+            member["name"],
+            manager_email if member["role"] == "manager" else member["email"],
+            member["phone"],
+            member["role"],
+            password_hash(),
+        )
+        for member in STAFF
+    ]
     for n, driver_email in enumerate(driver_emails, start=1):
         stmts.append(
             repo.insert_driver(
@@ -64,9 +81,8 @@ async def seed(
             )
         )
 
-    stmts += services.demo_order_stmts()
-
     await db.batch(stmts)
+    await db.batch(await services.seed_data_stmts(db))
     await services.auto_assign(db)
 
 
@@ -91,7 +107,10 @@ async def write_sql(path: str, manager_email: str, driver_emails: list[str], pas
         with closing(sqlite3.connect(db.path)) as conn:
             lines = [line for line in conn.iterdump() if line.startswith("INSERT INTO") and "d1_migrations" not in line]
     # Parents before children, so foreign keys hold while the rows go in.
-    table_order = ["managers", "drivers", "orders", "assigned_orders", "deliveries"]
+    table_order = [
+        "staff", "drivers", "customers", "carriers", "routes", "orders", "assigned_orders", "deliveries",
+        "import_batches", "shipment_events", "exceptions", "tickets", "exception_actions", "customer_messages",
+    ]
     lines.sort(key=lambda line: next((i for i, t in enumerate(table_order) if line.startswith(f'INSERT INTO "{t}"')), 99))
     Path(path).write_text("\n".join(lines) + "\n")
     print(f"Wrote {len(lines)} rows to {path}")

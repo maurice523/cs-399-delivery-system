@@ -9,7 +9,7 @@ import pytest
 from app import repo as real_repo
 from tests.sync import repo, services, sync_db
 from app.db import ConflictError
-from tests.helpers import driver_of, order_fields, order_in_state
+from tests.helpers import driver_of, live_counts, live_orders, order_fields, order_in_state
 
 STATES = ["pending", "assigned", "out-for-delivery", "completed", "under-review"]
 
@@ -19,7 +19,7 @@ def status_of(db, order_id):
 
 
 def count_by_status(db):
-    return repo.count_orders_by_status(db)
+    return live_counts(db)
 
 
 # --- Intake ----------------------------------------------------------------------
@@ -136,7 +136,7 @@ def test_reassign_moves_the_order_and_keeps_the_history(fleet_db):
 
 def test_reassign_frees_a_slot_that_a_pending_order_takes(db):
     # Seeded: every driver is full. Order 1 is on driver 1, order 2 on driver 2.
-    on_driver_1, on_driver_2 = repo.list_orders(db, "assigned")[:2]
+    on_driver_1, on_driver_2 = live_orders(db, "assigned")[:2]
     services.unassign_order(db, on_driver_2["id"])  # driver 2 has room; the order is held as pending
     services.assign_order(db, on_driver_1["id"], 2)  # driver 1 now has room instead
     # The refill rule gives driver 1 the oldest pending order, which is the one that was held.

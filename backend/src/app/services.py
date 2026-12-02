@@ -8,7 +8,7 @@ nothing is saved and we either re-plan or report a conflict.
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from app import repo
+from app import repo, seed_data, seed_history
 from app.db import ConflictError, Database, Stmt, now_iso, to_iso
 from app.demo_orders import DEMO_ORDERS
 
@@ -233,32 +233,71 @@ async def finish_delivery(db: Database, driver_id: int) -> None:
 
 # --- Demo data ------------------------------------------------------------------
 
+# How long after it arrives each live demo order is due, by customer segment.
+DEMO_PROMISE_HOURS = {"key_account": 4, "business": 6, "occasional": 26}
 
-def demo_order_stmts() -> list[Stmt]:
-    """Insert statements for the 20 demo orders, arriving over the last three hours, oldest first."""
-    first_arrival = datetime.now(timezone.utc) - timedelta(hours=3)
+
+def demo_order_stmts(now: datetime | None = None) -> list[Stmt]:
+    """Insert statements for the 20 live demo orders, arriving over the last three hours, oldest first."""
+    now = now or datetime.now(timezone.utc)
+    first_arrival = now - timedelta(hours=3)
+    routes = {r["code"]: r for r in seed_data.ROUTES}
+    customers = {c["id"]: c for c in seed_data.CUSTOMERS}
     stmts = []
     for demo in DEMO_ORDERS:
-        created_at = to_iso(first_arrival + timedelta(minutes=demo["minutes_after_first"]))
-        stmts.append(repo.insert_order({**demo, "created_at": created_at}, created_at))
+        created = first_arrival + timedelta(minutes=demo["minutes_after_first"])
+        route = routes[demo["route"]]
+        promised = created + timedelta(hours=DEMO_PROMISE_HOURS[customers[demo["customer_id"]]["segment"]])
+        order = {**demo, "created_at": to_iso(created), "route_id": route["id"], "state": route["state"],
+                 "promised_by": to_iso(promised)}
+        stmts.append(repo.insert_order(order, order["created_at"]))
     return stmts
 
 
-async def reset_demo_orders(db: Database) -> dict:
-    """Manager: throw away every order and delivery and start again with the demo orders.
+async def demo_staff_ids(db: Database) -> dict[str, int]:
+    """Database ids for the people in seed_data.STAFF: the first manager, and the rest by email."""
+    staff = await repo.list_staff(db)
+    by_email = {row["email"].lower(): row["id"] for row in staff}
+    manager = next(row["id"] for row in staff if row["role"] == "manager")
+    return {
+        member["key"]: manager if member["role"] == "manager" else by_email[member["email"].lower()]
+        for member in seed_data.STAFF
+    }
 
-    Drivers and the manager are kept, so nobody is signed out. All in one batch, then
-    auto-assign, which gives 12 assigned and 8 pending with four free drivers.
+
+async def seed_data_stmts(db: Database, now: datetime | None = None) -> list[Stmt]:
+    """Everything the demo starts with except people, for a database with no orders:
+    customers, carriers and routes (kept if already there), 30 days of history with
+    its cases, the cases open right now, and the 20 live demo orders."""
+    now = now or datetime.now(timezone.utc)
+    rows = seed_history.build(now, await demo_staff_ids(db), {d["tracking_number"] for d in DEMO_ORDERS})
+    return (
+        seed_history.insert_stmts(seed_history.reference_rows(), or_ignore=True)
+        + seed_history.insert_stmts(rows)
+        + demo_order_stmts(now)
+    )
+
+
+async def reset_demo_orders(db: Database) -> dict:
+    """Manager: throw away every order, case and event and start again with the demo data.
+
+    People are kept, so nobody is signed out; demo staff that are missing are added
+    with the manager's password. One batch for the data, then auto-assign, which gives
+    the live demo orders 12 assigned and 8 pending with four free drivers.
     """
-    await db.batch(repo.delete_all_orders() + demo_order_stmts())
+    await db.batch(
+        [repo.ensure_staff(m["name"], m["email"], m["phone"], m["role"]) for m in seed_data.STAFF if m["role"] != "manager"]
+    )
+    await db.batch(repo.delete_all_orders() + await seed_data_stmts(db))
     await auto_assign(db)
-    return {"orders": len(DEMO_ORDERS), "counts": await repo.count_orders_by_status(db)}
+    counts = await repo.count_orders_by_status(db)
+    return {"orders": sum(counts.values()), "counts": counts}
 
 
 async def clear_all_orders(db: Database) -> dict:
-    """Manager: delete every order and delivery, leaving none, so a demo can start from zero.
+    """Manager: delete every order, case and event, leaving none, so a demo can start from zero.
 
-    Drivers and the manager are kept. One batch; nothing to auto-assign afterwards.
+    People, customers, carriers and routes are kept. One batch; nothing to auto-assign afterwards.
     """
     await db.batch(repo.delete_all_orders())
     return {"orders": 0, "counts": await repo.count_orders_by_status(db)}

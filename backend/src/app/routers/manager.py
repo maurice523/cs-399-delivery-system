@@ -1,8 +1,10 @@
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, Depends
 
 from app import repo, services
 from app.auth import User, require_manager
-from app.db import Database, get_db
+from app.db import Database, get_db, to_iso
 from app.schemas import AssignIn, AutoAssignOut, DriverOut, OrderOut, OrderStatus, ResetOut
 
 router = APIRouter(prefix="/api", tags=["manager"], dependencies=[Depends(require_manager)])
@@ -21,12 +23,14 @@ def with_state(driver: dict) -> dict:
 
 
 async def detailed(db: Database, order_id: int) -> dict:
-    return next(o for o in await repo.list_orders_detailed(db) if o["id"] == order_id)
+    return await repo.get_order_detailed(db, order_id)
 
 
 @router.get("/orders", response_model=list[OrderOut])
 async def list_orders(status: OrderStatus | None = None, db: Database = Depends(get_db)):
-    return await repo.list_orders_detailed(db, status)
+    """The order board: orders our own drivers carry, leaving out those completed over a day ago."""
+    since = to_iso(datetime.now(timezone.utc) - timedelta(hours=repo.BOARD_COMPLETED_HOURS))
+    return await repo.list_orders_detailed(db, status, completed_since=since)
 
 
 @router.get("/drivers", response_model=list[DriverOut])

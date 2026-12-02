@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from tests.sync import repo, sync_db
-from app.auth import User, current_user, local, require_driver, require_manager
+from app.auth import User, current_user, local, require_driver, require_manager, require_roles, require_staff
 from app.config import settings
 from app.db import get_db
 from app.routers import auth as auth_router
@@ -34,6 +34,14 @@ def client(db):
     @app.get("/driver-only")
     def driver_only(user: User = Depends(require_driver)):
         return {"id": user.id}
+
+    @app.get("/staff-only")
+    def staff_only(user: User = Depends(require_staff)):
+        return {"role": user.role}
+
+    @app.get("/case-owners-only")
+    def case_owners_only(user: User = Depends(require_roles("manager", "dispatcher"))):
+        return {"role": user.role}
 
     app.dependency_overrides[get_db] = lambda: db
     return TestClient(app)
@@ -155,7 +163,7 @@ def test_removing_a_user_ends_their_session(client, db):
 
 
 def test_routes_refuse_anonymous_visitors(client):
-    for path in ("/any", "/manager-only", "/driver-only"):
+    for path in ("/any", "/manager-only", "/driver-only", "/staff-only", "/case-owners-only"):
         assert client.get(path).status_code == 401
 
 
@@ -171,6 +179,28 @@ def test_driver_passes_driver_check_only(client):
     assert client.get("/driver-only").status_code == 200
     assert client.get("/manager-only").status_code == 403
     assert client.get("/any").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "email, role, allowed",
+    [
+        ("jamal@demo.test", "manager", {"/any", "/manager-only", "/staff-only", "/case-owners-only"}),
+        ("dana@demo.test", "dispatcher", {"/any", "/staff-only", "/case-owners-only"}),
+        ("lena@demo.test", "customer_service", {"/any", "/staff-only"}),
+        ("driver1@demo.test", "driver", {"/any", "/driver-only"}),
+    ],
+)
+def test_each_role_passes_only_its_checks(client, email, role, allowed):
+    assert log_in(client, email).json()["role"] == role
+    for path in ("/any", "/manager-only", "/driver-only", "/staff-only", "/case-owners-only"):
+        assert client.get(path).status_code == (200 if path in allowed else 403), path
+
+
+def test_changing_a_staff_role_ends_their_session(client, db):
+    log_in(client, "dana@demo.test")
+    assert client.get("/case-owners-only").status_code == 200
+    sync_db(db).run("UPDATE staff SET role = 'customer_service' WHERE email = 'dana@demo.test'")
+    assert client.get("/api/auth/me").status_code == 401  # signs in again as customer service
 
 
 def test_a_driver_id_is_never_taken_as_a_manager_id(client):

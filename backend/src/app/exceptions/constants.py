@@ -1,0 +1,78 @@
+"""The words a case is made of. The database CHECKs the fixed lists (types,
+statuses, outcomes, segments, sources, ticket categories); the lists that will
+grow (event types, action types, rule names) are only checked here."""
+
+STAFF_ROLES = ("manager", "dispatcher", "customer_service")
+SEGMENTS = ("key_account", "business", "occasional")
+
+TYPES = ("delay", "failed_attempt", "wrong_address", "damaged", "refused", "missed_pickup", "other")
+STATUSES = ("open", "in_progress", "waiting", "resolved")
+WAITING_ON = ("customer", "carrier")
+OUTCOMES = (
+    "redelivered",
+    "delivered_late",
+    "address_corrected",
+    "reshipped",
+    "returned_to_sender",
+    "credited",
+    "no_action_needed",
+)
+
+# Allowed status changes; the database trigger trg_exceptions_valid_transition has the same list.
+TRANSITIONS = {
+    "open": ("in_progress", "resolved"),
+    "in_progress": ("waiting", "resolved"),
+    "waiting": ("in_progress", "resolved"),
+    "resolved": ("in_progress",),  # reopening
+}
+
+# What a driver picks on Not delivered, and the case type it opens.
+DRIVER_REASONS = {
+    "nobody_home": "failed_attempt",
+    "wrong_address": "wrong_address",
+    "damaged": "damaged",
+    "refused": "refused",
+    "other": "other",
+}
+
+# A ticket's category is the case type it opens (or attaches to).
+TICKET_CATEGORIES = ("delay", "failed_attempt", "wrong_address", "damaged", "other")
+
+# Who noticed the problem: exceptions.detected_by holds one of these, or "staff:<id>".
+RULE_DRIVER_REPORT = "driver_report"
+RULE_PAST_PROMISED_BY = "past_promised_by"
+RULE_CARRIER_EVENT = "carrier_event"
+RULE_CUSTOMER_TICKET = "customer_ticket"
+
+EVENT_SOURCES = ("driver_app", "store", "carrier_portal", "cs_ticket", "system")
+EVENT_TYPES = {
+    "store": ("order_placed",),
+    "driver_app": ("out_for_delivery", "delivered", "not_delivered"),
+    "carrier_portal": ("picked_up", "pickup_missed", "in_transit", "delay_reported", "damaged", "delivered"),
+    "cs_ticket": ("customer_contact",),
+    "system": ("returned_to_sender", "reshipped"),
+}
+
+# The case history. The first group is what a person does from the action form;
+# the second is written by the app itself when something changes.
+WORK_ACTIONS = (
+    "called_customer",
+    "contacted_carrier",
+    "contacted_driver",
+    "scheduled_redelivery",
+    "requested_reship",
+    "confirmed_address",
+    "issued_credit",
+    "note",
+)
+CHANGE_ACTIONS = (
+    "opened",
+    "assigned",
+    "status_changed",
+    "type_changed",
+    "reopened",
+    "ticket_added",
+    "event_added",
+    "message_sent",
+)
+ACTION_TYPES = WORK_ACTIONS + CHANGE_ACTIONS

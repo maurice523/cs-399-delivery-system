@@ -1,5 +1,6 @@
 from tests.sync import repo, services, sync_db
 from app.services import plan_auto_assignments
+from tests.helpers import live_counts
 
 
 def driver(id, assigned=0, out=0, max_orders=3, on_run=0):
@@ -37,4 +38,4 @@ def test_nothing_to_do():
 
 def test_auto_assign_on_seeded_db_does_nothing_when_all_full(db):
     assert services.auto_assign(db) == 0
-    assert repo.count_orders_by_status(db) == {"assigned": 12, "pending": 8}
+    assert live_counts(db) == {"assigned": 12, "pending": 8}

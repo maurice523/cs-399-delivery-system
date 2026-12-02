@@ -2,7 +2,7 @@
 
 Access signs people in before a request reaches us and adds a signed token in
 the Cf-Access-Jwt-Assertion header. We check that token against the team's
-public keys, read the email from it, and look that email up in the managers
+public keys, read the email from it, and look that email up in the staff
 and drivers tables. Access proves who someone is; our database decides their role.
 """
 

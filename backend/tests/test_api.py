@@ -5,7 +5,7 @@ import pytest
 from tests.sync import repo, services, sync_db
 from app.config import settings
 from tests.conftest import TEST_PASSWORD
-from tests.helpers import order_fields
+from tests.helpers import DEMO_TRACKING, live_counts, order_fields
 
 MANAGER_ROUTES = [
     ("get", "/api/orders"),
@@ -100,11 +100,23 @@ def test_a_driver_cannot_start_someone_elses_delivery(client, db):
 
 def test_manager_sees_orders_with_their_drivers(client):
     log_in(client, "jamal@demo.test")
-    orders = client.get("/api/orders").json()
+    orders = [o for o in client.get("/api/orders").json() if o["tracking_number"] in DEMO_TRACKING]
     assert len(orders) == 20
     first = orders[0]
     assert first["status"] == "assigned" and first["driver_name"] and first["driver_id"]
     assert all(o["driver_id"] is None for o in orders if o["status"] == "pending")
+
+
+def test_order_board_shows_only_fleet_orders_and_recent_completions(client, db):
+    log_in(client, "jamal@demo.test")
+    board = {o["id"] for o in client.get("/api/orders").json()}
+    expected = sync_db(db).all(
+        "SELECT o.id FROM orders o LEFT JOIN routes r ON r.id = o.route_id LEFT JOIN carriers c ON c.id = r.carrier_id"
+        " WHERE (c.kind IS NULL OR c.kind = 'company')"
+        " AND (o.status != 'completed' OR o.updated_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-24 hours'))"
+    )
+    assert board == {row["id"] for row in expected}
+    assert len(board) < 100  # the 30 days of history stay off the board
 
 
 def test_manager_can_filter_by_status(client):
@@ -136,7 +148,7 @@ def test_manager_requeues_a_failed_order(client, db):
     delivery = services.start_delivery(db, 1)[0]
     services.report_result(db, 1, delivery["id"], success=False, reason="Door locked")
     log_in(client, "jamal@demo.test")
-    review = client.get("/api/orders", params={"status": "under-review"}).json()
+    review = [o for o in client.get("/api/orders", params={"status": "under-review"}).json() if o["tracking_number"] in DEMO_TRACKING]
     assert len(review) == 1
     assert review[0]["last_failure_reason"] == "Door locked" and review[0]["last_attempt_driver_name"]
     back = client.post(f"/api/orders/{review[0]['id']}/requeue").json()
@@ -178,7 +190,7 @@ def test_driver_runs_a_full_delivery_through_the_api(client, db):
     assert len(board["assigned"]) == 3
     assert board["driver"]["state"] == "full"
     assert len(board["history"]) == 3
-    assert repo.count_orders_by_status(db) == {"assigned": 12, "completed": 2, "under-review": 1, "pending": 5}
+    assert live_counts(db) == {"assigned": 12, "completed": 2, "under-review": 1, "pending": 5}
 
 
 def test_driver_errors(client):
@@ -322,8 +334,9 @@ def test_reset_demo_puts_the_starting_orders_back(client, db):
     log_in(client, "jamal@demo.test")
     response = client.post("/api/orders/reset-demo")
     assert response.status_code == 200
-    assert response.json() == {"orders": 20, "counts": {"assigned": 12, "pending": 8}}
-    assert repo.count_orders_by_status(db) == {"assigned": 12, "pending": 8}
+    assert response.json()["counts"] == repo.count_orders_by_status(db)
+    assert response.json()["orders"] == sum(repo.count_orders_by_status(db).values())
+    assert live_counts(db) == {"assigned": 12, "pending": 8}
     assert len(repo.drivers_with_load(db)) == 4  # people are kept
     assert sync_db(db).first("SELECT COUNT(*) AS n FROM deliveries")["n"] == 0
 
@@ -355,4 +368,5 @@ def test_orders_created_after_reset_empty_are_assigned(client, db):
     client.post("/api/orders/reset-empty")
     order = intake(client).json()
     assert order["status"] == "assigned"  # all four drivers are free again
-    assert client.post("/api/orders/reset-demo").json()["counts"] == {"assigned": 12, "pending": 8}
+    client.post("/api/orders/reset-demo")
+    assert live_counts(db) == {"assigned": 12, "pending": 8}

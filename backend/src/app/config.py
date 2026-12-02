@@ -2,6 +2,7 @@ import sys
 from pathlib import Path
 from typing import Literal
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent  # the backend/ folder
@@ -26,6 +27,11 @@ class Settings(BaseSettings):
     intake_allowed_origins: list[str] = []
     cf_access_team_domain: str | None = None  # e.g. yourteam.cloudflareaccess.com
     cf_access_aud: str | None = None  # the Access application's AUD tag
+    # The sentiment service (sentiment-service/, on Cloud Run). No URL: sentiment is off,
+    # every case's sentiment stays "none" and the rest of the app works as before.
+    sentiment_url: str | None = None
+    sentiment_key: SecretStr | None = None  # sent as X-Service-Key; never logged or returned
+    sentiment_model: str | None = None  # e.g. "cardiff"; unset: the service's default
 
 
 settings = Settings()
@@ -44,4 +50,6 @@ def apply_worker_env(env) -> None:
             value = str(value).lower() in ("1", "true", "yes")
         elif name == "session_hours":
             value = int(value)
+        elif name == "sentiment_key":
+            value = SecretStr(str(value))
         setattr(settings, name, value)

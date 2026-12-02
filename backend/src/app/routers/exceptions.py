@@ -10,6 +10,7 @@ Errors:
   says who and when, and the current version (VersionConflictOut). Nothing was written.
 - 409 `code: "state"`: not possible in the case's current state (e.g. open -> waiting)
 - 422 a malformed request (e.g. resolved without an outcome), or an owner who can't own cases
+- 503 `code: "sentiment_off"`: POST .../analyze while SENTIMENT_URL isn't set
 """
 
 from datetime import datetime, timezone
@@ -17,8 +18,10 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends
 
 from app.auth import User, require_roles, require_staff
+from app import repo
 from app.db import Database, get_db
-from app.exceptions import queue, workspace
+from app.exceptions import analysis, queue, workspace
+from app.services import NotFoundError
 from app.exceptions.constants import OWNER_ROLES
 from app.schemas import AssignCaseIn, CaseActionIn, CaseOut, CaseTypeIn, ErrorOut, QueueOut, QueueView, VersionConflictOut
 
@@ -91,3 +94,19 @@ async def change_type(exception_id: int, body: CaseTypeIn, user: User = Depends(
     moment = now()
     await workspace.change_type(db, exception_id, user, body.type, body.note, body.version, moment)
     return await workspace.detail(db, exception_id, user, moment)
+
+
+@router.post("/{exception_id}/analyze", response_model=CaseOut,
+             responses={403: {"model": ErrorOut}, 404: {"model": ErrorOut},
+                        503: {"model": ErrorOut, "description": "Sentiment is off (`code: \"sentiment_off\"`)"}})
+async def analyze_exception(exception_id: int, user: User = Depends(require_staff), db: Database = Depends(get_db)):
+    """Any staff: "Analyze again". Sends every word on the case the model hasn't scored
+    (the driver's message, each ticket; failed or never sent) to the sentiment service,
+    and returns the case page. No version needed and none bumped: only sentiment
+    fields change. A failure is stored as failed again (still 200); nothing to
+    analyze returns the case unchanged."""
+    case = await repo.get_case_row(db, exception_id)
+    if case is None:
+        raise NotFoundError(f"case {exception_id} not found")
+    await analysis.analyze_case(db, case)
+    return await workspace.detail(db, exception_id, user, now())

@@ -215,6 +215,9 @@ async def delay_candidates(db: Database, now: str) -> list[dict]:
 # order, customer, route and owner, and from its own history:
 #   delivered_at    when a completed order arrived: its last `delivered` event, or
 #                   the order's last update for orders from before the event stream
+#                   (no events at all). A completed order with events but no
+#                   `delivered` one was closed without arriving (returned to
+#                   sender, credited...): NULL.
 #   waiting_since   when the case last went to waiting
 #   logged_actions  every action type in its history, comma-separated
 _CASE_COLUMNS = (
@@ -226,7 +229,9 @@ _CASE_COLUMNS = (
     " s.name AS owner_name,"
     " CASE WHEN o.status = 'completed' THEN COALESCE("
     "   (SELECT MAX(se.occurred_at) FROM shipment_events se"
-    "     WHERE se.order_id = o.id AND se.event_type = 'delivered'), o.updated_at) END AS delivered_at,"
+    "     WHERE se.order_id = o.id AND se.event_type = 'delivered'),"
+    "   CASE WHEN NOT EXISTS (SELECT 1 FROM shipment_events ne WHERE ne.order_id = o.id) THEN o.updated_at END)"
+    " END AS delivered_at,"
     " (SELECT MAX(wa.created_at) FROM exception_actions wa"
     "   WHERE wa.exception_id = e.id AND wa.to_status = 'waiting') AS waiting_since,"
     " (SELECT group_concat(DISTINCT la.action_type) FROM exception_actions la"
@@ -291,6 +296,37 @@ async def order_events(db: Database, order_id: int) -> list[dict]:
         " WHERE se.order_id = ? ORDER BY se.occurred_at, se.id",
         (order_id,),
     )
+
+
+async def get_order_by_tracking(db: Database, tracking_number: str) -> dict | None:
+    return await db.first("SELECT * FROM orders WHERE tracking_number = ?", (tracking_number,))
+
+
+async def get_ticket(db: Database, ticket_id: int) -> dict | None:
+    """A ticket with who logged it (or the file it came from)."""
+    return await db.first(
+        "SELECT t.*, s.name AS staff_name, s.role AS staff_role, b.filename AS imported_from"
+        " FROM tickets t LEFT JOIN staff s ON s.id = t.staff_id"
+        " LEFT JOIN import_batches b ON b.id = t.imported_batch_id WHERE t.id = ?",
+        (ticket_id,),
+    )
+
+
+async def tickets_to_analyze(db: Database, exception_id: int) -> list[dict]:
+    """The case's tickets the model hasn't scored yet (failed, or never sent)."""
+    return await db.all(
+        "SELECT id, customer_text FROM tickets WHERE exception_id = ? AND sentiment_status != 'analyzed'"
+        " ORDER BY created_at, id",
+        (exception_id,),
+    )
+
+
+async def ticket_sentiment_counts(db: Database, exception_id: int) -> dict[str, int]:
+    rows = await db.all(
+        "SELECT sentiment_status AS status, COUNT(*) AS n FROM tickets WHERE exception_id = ? GROUP BY sentiment_status",
+        (exception_id,),
+    )
+    return {row["status"]: row["n"] for row in rows}
 
 
 async def case_tickets(db: Database, exception_id: int) -> list[dict]:
@@ -650,6 +686,100 @@ def update_case(exception_id: int, now: str, **fields) -> Stmt:
     return Stmt(
         f"UPDATE exceptions SET {sets}version = version + 1, updated_at = ? WHERE id = ?",
         (*fields.values(), now, exception_id),
+    )
+
+
+# --- Tickets and sentiment ---------------------------------------------------------
+#
+# Sentiment writes fill in what the model said about words already stored. They
+# skip the version guard and leave version and updated_at alone: nobody edits
+# these columns by hand, so they can't overwrite anyone's work, and bumping the
+# version would hand a 409 to whoever loaded the case while the model was
+# thinking (up to 15s), for a change that has no history line to explain it.
+# Their guards are WHERE clauses instead: a stale result changes no rows.
+
+
+def insert_ticket(order_id: int, staff_id: int, category: str, customer_text: str, now: str,
+                  exception_id: int | None = None) -> Stmt:
+    """A ticket typed in by staff. exception_id None: the order's open case, opened
+    earlier in the same batch (its id isn't known yet)."""
+    case_sql = "?" if exception_id is not None else "(SELECT id FROM exceptions WHERE order_id = ? AND status != 'resolved')"
+    return Stmt(
+        "INSERT INTO tickets (order_id, exception_id, staff_id, category, customer_text, created_at)"
+        f" VALUES (?, {case_sql}, ?, ?, ?, ?)",
+        (order_id, exception_id if exception_id is not None else order_id, staff_id, category, customer_text, now),
+    )
+
+
+# The ticket that counts for a case's customer factor: the most negative one the
+# model has scored; else (none scored yet) a failed one, so the case shows the
+# failure and offers a retry; else the newest. Newest first among equals.
+_COUNTING_TICKET = (
+    "(SELECT t.{col} FROM tickets t WHERE t.exception_id = exceptions.id"
+    " ORDER BY CASE t.sentiment_status WHEN 'analyzed' THEN 0 WHEN 'failed' THEN 1 ELSE 2 END,"
+    " t.sentiment DESC, t.created_at DESC, t.id DESC LIMIT 1)"
+)
+_CS_SUMMARY_SETS = (
+    f"cs_text = {_COUNTING_TICKET.format(col='customer_text')},"
+    f" cs_sentiment = {_COUNTING_TICKET.format(col='sentiment')},"
+    f" cs_sentiment_label = {_COUNTING_TICKET.format(col='sentiment_label')},"
+    f" cs_sentiment_scores = {_COUNTING_TICKET.format(col='sentiment_scores')},"
+    f" cs_sentiment_status = COALESCE({_COUNTING_TICKET.format(col='sentiment_status')}, 'none')"
+)
+
+
+def refresh_cs_sentiment(exception_id: int) -> Stmt:
+    """Copy the ticket that counts into the case's cs_* columns.
+
+    Worked out inside the database, in the same batch as the ticket change, so
+    two tickets scored at the same moment can't leave the case holding the
+    less negative one, whichever finishes last.
+    """
+    return Stmt(f"UPDATE exceptions SET {_CS_SUMMARY_SETS} WHERE id = ?", (exception_id,))
+
+
+def refresh_cs_sentiment_for_open_case(order_id: int) -> Stmt:
+    """refresh_cs_sentiment for the order's open case, opened earlier in the same batch."""
+    return Stmt(f"UPDATE exceptions SET {_CS_SUMMARY_SETS} WHERE order_id = ? AND status != 'resolved'", (order_id,))
+
+
+def set_ticket_sentiment(ticket_id: int, negativity: float, label: str, scores_json: str) -> Stmt:
+    return Stmt(
+        "UPDATE tickets SET sentiment = ?, sentiment_label = ?, sentiment_scores = ?, sentiment_status = 'analyzed'"
+        " WHERE id = ?",
+        (negativity, label, scores_json, ticket_id),
+    )
+
+
+def ticket_sentiment_failed(ticket_id: int) -> Stmt:
+    """Mark a ticket's analysis failed, unless another call scored it meanwhile."""
+    return Stmt(
+        "UPDATE tickets SET sentiment = NULL, sentiment_label = NULL, sentiment_scores = NULL,"
+        " sentiment_status = 'failed' WHERE id = ? AND sentiment_status != 'analyzed'",
+        (ticket_id,),
+    )
+
+
+def set_driver_sentiment(exception_id: int, text: str, negativity: float, label: str, scores_json: str) -> Stmt:
+    """Store the analysis of the driver's words, only if the case still holds `text`.
+
+    A newer report replaces driver_text (and resets the status); the result for
+    the older words then matches no row, so it can't overwrite the newer text's.
+    """
+    return Stmt(
+        "UPDATE exceptions SET driver_sentiment = ?, driver_sentiment_label = ?, driver_sentiment_scores = ?,"
+        " driver_sentiment_status = 'analyzed' WHERE id = ? AND driver_text = ?",
+        (negativity, label, scores_json, exception_id, text),
+    )
+
+
+def driver_sentiment_failed(exception_id: int, text: str) -> Stmt:
+    """Mark the analysis of `text` failed, if the case still holds it and no other call scored it."""
+    return Stmt(
+        "UPDATE exceptions SET driver_sentiment = NULL, driver_sentiment_label = NULL, driver_sentiment_scores = NULL,"
+        " driver_sentiment_status = 'failed'"
+        " WHERE id = ? AND driver_text = ? AND driver_sentiment_status != 'analyzed'",
+        (exception_id, text),
     )
 
 

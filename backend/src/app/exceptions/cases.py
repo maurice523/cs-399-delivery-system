@@ -15,7 +15,7 @@ from datetime import datetime
 from app import repo
 from app.db import Database, Stmt, to_iso
 from app.exceptions import detect
-from app.exceptions.constants import DRIVER_REASON_LABELS
+from app.exceptions.constants import DRIVER_REASON_LABELS, TYPE_LABELS
 from app.local_time import clock, parse_iso, stamp
 
 Plan = tuple[list[Stmt], list[Stmt]]
@@ -25,7 +25,7 @@ _FRESH_DRIVER_SENTIMENT = {
     "driver_sentiment": None,
     "driver_sentiment_label": None,
     "driver_sentiment_scores": None,
-    "driver_sentiment_status": "none",  # step 4: the sentiment service fills these in
+    "driver_sentiment_status": "none",  # the sentiment service fills these in after the batch (analysis.py)
 }
 
 
@@ -55,6 +55,49 @@ def failed_delivery(order_id: int, case: dict | None, reason_code: str, text: st
     if new_type != case["type"]:
         writes.append(repo.add_case_action(
             case["id"], None, "type_changed", f"Type changed from {case['type']} to {new_type} by rule {rule}", now))
+    return [repo.require_exception_version(case["id"], case["version"])], writes
+
+
+def customer_ticket(order_id: int, case: dict | None, category: str, text: str, staff_id: int, now: str) -> Plan:
+    """Customer service logged a ticket on the order.
+
+    No open case: open one, typed by the ticket's category, with the ticket.
+    An open case: the ticket attaches to it (version + 1), and a `delay` case
+    takes the more specific type (detect.attached_type), as for a driver report.
+
+    Either way the ticket starts unanalyzed and the case's cs_* columns are
+    worked out again from its tickets (repo.refresh_cs_sentiment), so a case that
+    already holds an angrier, analyzed ticket keeps it. History: [type_changed],
+    then ticket_added by the person who logged it, so a 409 on someone's case page
+    names them, not "an automatic update".
+    """
+    case_type, rule = detect.customer_ticket(category)
+    added = repo.add_case_action
+    line = f"Customer ticket: {category}"
+    if case is None:
+        note = f"Opened by rule {rule}: customer ticket ({TYPE_LABELS[case_type].lower()})"
+        writes = repo.open_case(order_id, case_type, rule, note, now)
+        writes += [
+            repo.insert_ticket(order_id, staff_id, category, text, now),
+            repo.refresh_cs_sentiment_for_open_case(order_id),
+            Stmt(
+                "INSERT INTO exception_actions (exception_id, staff_id, action_type, note, created_at)"
+                " SELECT id, ?, 'ticket_added', ?, ? FROM exceptions WHERE order_id = ? AND status != 'resolved'",
+                (staff_id, line, now, order_id),
+            ),
+        ]
+        return [repo.require_no_open_case(order_id)], writes
+
+    new_type = detect.attached_type(case["type"], case_type)
+    writes = [repo.update_case(case["id"], now, **({"type": new_type} if new_type != case["type"] else {}))]
+    if new_type != case["type"]:
+        writes.append(added(case["id"], None, "type_changed",
+                            f"Type changed from {case['type']} to {new_type} by rule {rule}", now))
+    writes += [
+        repo.insert_ticket(order_id, staff_id, category, text, now, exception_id=case["id"]),
+        repo.refresh_cs_sentiment(case["id"]),
+        added(case["id"], staff_id, "ticket_added", line, now),
+    ]
     return [repo.require_exception_version(case["id"], case["version"])], writes
 
 

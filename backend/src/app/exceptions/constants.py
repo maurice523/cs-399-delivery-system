@@ -28,6 +28,14 @@ OUTCOMES = (
     "no_action_needed",
 )
 
+# Resolving a case whose order is held under review (after a failed delivery):
+# these outcomes close the order in dispatch (under-review -> completed, in the
+# same batch); the others mean the goods reach the customer, so they need the
+# redelivery scheduled first (scheduled_redelivery sends the order back to pending).
+CLOSING_OUTCOMES = ("returned_to_sender", "credited", "reshipped", "no_action_needed")
+# Outcomes that are also an event in the order's stream (source "system"), as in the seeded history.
+OUTCOME_EVENTS = {"returned_to_sender": None, "reshipped": "Replacement shipped"}
+
 # Allowed status changes; the database trigger trg_exceptions_valid_transition has the same list.
 TRANSITIONS = {
     "open": ("in_progress", "resolved"),

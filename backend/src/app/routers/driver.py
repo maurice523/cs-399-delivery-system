@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends
 
 from app import repo, services
 from app.auth import User, require_driver
 from app.db import Database, get_db
+from app.exceptions import analysis
 from app.routers.manager import with_state
 from app.schemas import DriverBoardOut, DriverOrderOut, ResultIn
 
@@ -30,8 +31,14 @@ async def start_delivery(user: User = Depends(require_driver), db: Database = De
 
 
 @router.post("/deliveries/{delivery_id}/result", response_model=DriverBoardOut)
-async def report_result(delivery_id: int, body: ResultIn, user: User = Depends(require_driver), db: Database = Depends(get_db)):
-    await services.report_result(db, user.id, delivery_id, body.success, body.reason, body.reason_code)
+async def report_result(delivery_id: int, body: ResultIn, background: BackgroundTasks,
+                        user: User = Depends(require_driver), db: Database = Depends(get_db)):
+    """Not delivered with the driver's own words: the sentiment model scores them after
+    the report is saved, as a background task, so the driver never waits on (or
+    fails because of) the model."""
+    order = await services.report_result(db, user.id, delivery_id, body.success, body.reason, body.reason_code)
+    if not body.success and body.reason:
+        background.add_task(analysis.after_driver_report, db, order["id"], body.reason)
     return await board(db, user.id)
 
 

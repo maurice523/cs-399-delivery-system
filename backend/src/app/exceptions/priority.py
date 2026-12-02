@@ -119,7 +119,11 @@ def severity_factor(case: dict) -> dict:
 
 
 def sentiment_factor(case: dict, prefix: str) -> dict:
-    """The driver's message (prefix "driver") or the customer's words (prefix "cs")."""
+    """The driver's message (prefix "driver") or the customer's words (prefix "cs").
+
+    `status` is the analysis status ("none", "analyzed", "failed"; None with no
+    words), so a frontend can show "not analyzed" and offer "Analyze again".
+    """
     who, missing, missing_detail, source = (
         ("Driver", "No driver message", "The driver wrote nothing.", "the driver's message")
         if prefix == "driver"
@@ -129,10 +133,11 @@ def sentiment_factor(case: dict, prefix: str) -> dict:
     text = case.get(f"{prefix}_text")
     status = case.get(f"{prefix}_sentiment_status") or "none"
     if not text:
-        return _factor(key, missing, 0, SENTIMENT_MAX, missing_detail)
+        return _factor(key, missing, 0, SENTIMENT_MAX, missing_detail, status=None)
     if status != "analyzed":
         why = "The sentiment service didn't answer" if status == "failed" else "Not analyzed yet"
-        return _factor(key, f"{who}: not analyzed", 0, SENTIMENT_MAX, f"{why}; counts as 0.", text=text)
+        return _factor(key, f"{who}: not analyzed", 0, SENTIMENT_MAX, f"{why}; counts as 0.", text=text,
+                       status=status)
     negativity = case[f"{prefix}_sentiment"]
     scores = case[f"{prefix}_sentiment_scores"]
     scores = json.loads(scores) if isinstance(scores, str) else dict(scores)
@@ -141,7 +146,7 @@ def sentiment_factor(case: dict, prefix: str) -> dict:
     points = sentiment_points(negativity)
     return _factor(key, f"{who}: {top_label} {half_up(share * 100)}%", points, SENTIMENT_MAX,
                    f"Model negativity of {source}: {negativity:.2f}, so {points} of {SENTIMENT_MAX} points.",
-                   text=text, scores=scores)
+                   text=text, scores=scores, status=status)
 
 
 def score(case: dict, now: datetime) -> dict:

@@ -16,6 +16,8 @@ WorkAction = Literal["called_customer", "contacted_carrier", "contacted_driver",
                      "requested_reship", "confirmed_address", "issued_credit", "note"]
 StaffRole = Literal["manager", "dispatcher", "customer_service"]
 TargetStatus = Literal["in_progress", "waiting", "resolved"]  # no change ever leads back to open
+TicketCategory = Literal["delay", "failed_attempt", "wrong_address", "damaged", "other"]
+SentimentStatus = Literal["none", "analyzed", "failed"]  # none: not sent to the model (yet, or sentiment is off)
 
 
 class LoginRequest(BaseModel):
@@ -183,6 +185,7 @@ class FactorOut(BaseModel):
     detail: str
     text: str | None = None  # sentiment factors: the words that were (or will be) analyzed
     scores: dict[str, float] | None = None  # sentiment factors: every label's score, once analyzed
+    status: SentimentStatus | None = None  # sentiment factors with words: the analysis status
 
 
 class StaffRef(BaseModel):
@@ -279,6 +282,16 @@ class ActorOut(BaseModel):
     role: StaffRole | None = None
 
 
+class TicketSentimentOut(BaseModel):
+    """What the sentiment model made of one ticket. The case counts its most negative ticket."""
+
+    status: SentimentStatus
+    negativity: float | None  # 0-1, once analyzed
+    label: str | None  # the top label, e.g. "negative"
+    scores: dict[str, float] | None  # every label's score
+    points: int  # what it gives the case's customer factor (0-10) if it is the most negative
+
+
 class TimelineEntryOut(BaseModel):
     id: str  # "<source>:<row id>", unique within the timeline
     at: str
@@ -291,6 +304,7 @@ class TimelineEntryOut(BaseModel):
     from_status: ExceptionStatus | None  # actions that changed status
     to_status: ExceptionStatus | None
     imported_from: str | None  # the CSV file, for imported events and tickets
+    sentiment: TicketSentimentOut | None = None  # tickets only
 
 
 class DriverRef(BaseModel):
@@ -337,6 +351,17 @@ class CasePermissionsOut(BaseModel):
     can_reopen: bool  # a manager on a resolved case
     statuses: list[TargetStatus]  # status changes the viewer may submit with an action
     action_types: list[WorkAction]
+    outcomes: list[Outcome]  # valid outcomes for resolving now (only the closing ones while the order is under review)
+    can_analyze: bool  # POST .../analyze: sentiment is on and some words aren't analyzed (failed, or never sent)
+
+
+class CaseSentimentOut(BaseModel):
+    """Where the sentiment analysis of the case's words stands."""
+
+    enabled: bool  # false: SENTIMENT_URL isn't set, nothing is analyzed
+    driver: SentimentStatus | None  # None: no driver message
+    customer: SentimentStatus | None  # the ticket that counts; None: no ticket
+    tickets: dict[SentimentStatus, int]  # the case's tickets by analysis status
 
 
 class CaseOut(QueueRowOut):
@@ -349,6 +374,7 @@ class CaseOut(QueueRowOut):
     timeline: list[TimelineEntryOut]  # oldest first
     other_cases: list[OtherCaseOut]
     permissions: CasePermissionsOut
+    sentiment: CaseSentimentOut
     generated_at: str
 
 
@@ -423,6 +449,36 @@ class ErrorOut(BaseModel):
     code: str | None = None
 
 
+class TicketIn(BaseModel):
+    """A customer-service ticket: the order, what kind of problem, and the customer's words."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    tracking_number: str = Field(min_length=1, max_length=40)  # case-insensitive, e.g. TRK-ABC123
+    category: TicketCategory  # the case type it opens (or a delay case it attaches to takes)
+    customer_text: str = Field(min_length=1, max_length=2000)  # what the customer said, for the sentiment model
+
+
+class TicketOut(BaseModel):
+    id: int
+    order_id: int
+    exception_id: int
+    category: TicketCategory
+    customer_text: str
+    created_at: str
+    staff: StaffRef | None  # who logged it (None: imported from CSV)
+    sentiment: TicketSentimentOut
+
+
+class TicketCreatedOut(BaseModel):
+    """POST /api/tickets: the ticket and the case it belongs to, after the model has scored it
+    (or failed to; then `ticket.sentiment.status` is "failed" and the case offers a retry)."""
+
+    opened_case: bool  # true: the ticket opened a new case; false: it joined the order's open case
+    ticket: TicketOut
+    case: CaseOut
+
+
 class StaffOut(BaseModel):
     id: int
     name: str
@@ -434,3 +490,4 @@ class StaffOut(BaseModel):
 
 QueueRowOut.model_rebuild()
 CaseOut.model_rebuild()
+TicketCreatedOut.model_rebuild()

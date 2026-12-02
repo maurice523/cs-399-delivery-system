@@ -6,7 +6,8 @@ Four sources, each entry labelled with it and with who did it:
 - event    the order's shipment events (driver app, store, carrier portal, system).
            All of the order's events, also those from before the case opened,
            because they are what happened to the delivery.
-- ticket   customer-service tickets on this case, with the customer's words
+- ticket   customer-service tickets on this case, with the customer's words and
+           what the sentiment model made of them (`sentiment`)
 - action   the case history (exception_actions): opened, assigned, status and
            type changes, work actions, notes
 - message  customer updates sent from this case
@@ -20,7 +21,10 @@ Ties (same second) keep a fixed order: event, ticket, action, message, then id,
 so a driver's report comes before the case it opened.
 """
 
+import json
+
 from app.exceptions.constants import ACTION_LABELS, EVENT_LABELS, TYPE_LABELS
+from app.exceptions.priority import sentiment_points
 
 SOURCE_ORDER = {"event": 0, "ticket": 1, "action": 2, "message": 3}
 FOLDED_ACTIONS = ("ticket_added", "message_sent")  # shown as their ticket or message instead
@@ -47,9 +51,24 @@ def event_actor(event: dict, carrier_name: str | None) -> dict:
     return SYSTEM
 
 
+def ticket_sentiment(ticket: dict) -> dict:
+    """{status, negativity, label, scores, points} for one ticket (the points it would give its case)."""
+    status = ticket.get("sentiment_status") or "none"
+    scores = ticket.get("sentiment_scores")
+    scores = json.loads(scores) if isinstance(scores, str) else scores
+    analyzed = status == "analyzed"
+    return {
+        "status": status,
+        "negativity": ticket.get("sentiment") if analyzed else None,
+        "label": ticket.get("sentiment_label") if analyzed else None,
+        "scores": scores if analyzed else None,
+        "points": sentiment_points(ticket.get("sentiment")) if analyzed else 0,
+    }
+
+
 def entry(source: str, row_id: int, at: str, kind: str, title: str, note: str | None, actor: dict,
           origin: str | None = None, from_status: str | None = None, to_status: str | None = None,
-          imported_from: str | None = None) -> dict:
+          imported_from: str | None = None, sentiment: dict | None = None) -> dict:
     return {
         "id": f"{source}:{row_id}",
         "at": at,
@@ -62,6 +81,7 @@ def entry(source: str, row_id: int, at: str, kind: str, title: str, note: str | 
         "from_status": from_status,
         "to_status": to_status,
         "imported_from": imported_from,
+        "sentiment": sentiment,
     }
 
 
@@ -78,7 +98,7 @@ def build(events: list[dict], tickets: list[dict], actions: list[dict], messages
                  else {"kind": "import", "id": None, "name": t.get("imported_from") or "CSV import", "role": None})
         entries.append(entry("ticket", t["id"], t["created_at"], t["category"],
                              f"Customer ticket: {TYPE_LABELS[t['category']].lower()}", t["customer_text"], actor,
-                             imported_from=t.get("imported_from")))
+                             imported_from=t.get("imported_from"), sentiment=ticket_sentiment(t)))
     for a in actions:
         if a["action_type"] in FOLDED_ACTIONS:
             continue

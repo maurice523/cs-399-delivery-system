@@ -192,6 +192,17 @@ def requeue_plan(order_id: int, now: str) -> tuple[list[Stmt], list[Stmt]]:
     return [repo.require_order_status(order_id, "under-review")], [repo.set_order_status(order_id, "pending", now)]
 
 
+CLOSE_ORDER_NOTE = "Order closed in dispatch."
+
+
+def close_order_plan(order_id: int, now: str) -> tuple[list[Stmt], list[Stmt]]:
+    """The dispatch half of resolving a held order's case without a redelivery
+    (returned to sender, credited, reshipped, no action needed): the order goes
+    from under review to completed, which means "closed" in dispatch (migration
+    0005 allows the move). Returns (guards, writes) for the case write's batch."""
+    return [repo.require_order_status(order_id, "under-review")], [repo.set_order_status(order_id, "completed", now)]
+
+
 async def auto_assign_quietly(db: Database) -> None:
     """Auto-assign after a write that has already been saved. If it keeps colliding,
     the order simply waits as pending for the next event to pick it up: the

@@ -28,11 +28,15 @@ Roles (backend-enforced; the routers also gate assign and type changes):
 
 from datetime import datetime
 
-from app import repo, services
+from app import repo, sentiment, services
 from app.db import ConflictError, Database, DatabaseConflict, Stmt, to_iso
 from app.exceptions import queue, recommend, timeline
+from app.exceptions import analysis
 from app.exceptions.constants import (
+    CLOSING_OUTCOMES,
+    OUTCOME_EVENTS,
     OUTCOME_LABELS,
+    OUTCOMES,
     OWNER_ROLES,
     STATUS_LABELS,
     TRANSITIONS,
@@ -99,8 +103,17 @@ async def version_conflict(db: Database, case: dict, sent_version: int, user, no
 # --- Reading -------------------------------------------------------------------------------------
 
 
-def permissions(case: dict, user) -> dict:
-    """What this viewer may do on this case now, so a frontend shows only what will work."""
+def outcomes_for(case: dict) -> list[str]:
+    """The outcomes a case may be resolved with now. On an order still held under
+    review, only those that close the order; the rest need the redelivery first."""
+    return list(CLOSING_OUTCOMES) if case.get("order_status") == "under-review" else list(OUTCOMES)
+
+
+def permissions(case: dict, user, unanalyzed: bool = False) -> dict:
+    """What this viewer may do on this case now, so a frontend shows only what will work.
+
+    `unanalyzed`: the case has words the model hasn't scored (failed, or never sent).
+    """
     role, status, owner = user.role, case["status"], case["owner_id"]
     resolved = status == "resolved"
     can_own = role in OWNER_ROLES
@@ -118,6 +131,8 @@ def permissions(case: dict, user) -> dict:
         "can_reopen": role == "manager" and resolved,
         "statuses": statuses,
         "action_types": ["note"] if role not in OWNER_ROLES or resolved else list(WORK_ACTIONS),
+        "outcomes": outcomes_for(case) if "resolved" in statuses else [],
+        "can_analyze": unanalyzed and sentiment.enabled(),
     }
 
 
@@ -135,6 +150,8 @@ async def detail(db: Database, exception_id: int, user, now: datetime) -> dict:
         case["carrier_name"],
     )
     row = queue.queue_row(case, now)
+    tickets = await repo.ticket_sentiment_counts(db, exception_id)
+    unanalyzed = await analysis.needs_analysis(db, case)
     return {
         **row,
         "customer": {**row["customer"], "phone": case["customer_phone"]},
@@ -156,7 +173,13 @@ async def detail(db: Database, exception_id: int, user, now: datetime) -> dict:
         "recommendation": recommend.recommend(case, now),
         "timeline": entries,
         "other_cases": [c for c in await repo.order_cases(db, case["order_id"]) if c["id"] != exception_id],
-        "permissions": permissions(case, user),
+        "permissions": permissions(case, user, unanalyzed),
+        "sentiment": {
+            "enabled": sentiment.enabled(),
+            "driver": case["driver_sentiment_status"] if case["driver_text"] else None,
+            "customer": case["cs_sentiment_status"] if case["cs_text"] else None,
+            "tickets": {status: tickets.get(status, 0) for status in ("analyzed", "failed", "none")},
+        },
         "generated_at": to_iso(now),
     }
 
@@ -253,9 +276,15 @@ async def act(db: Database, exception_id: int, user, action_type: str, note: str
       owner (an `assigned` line), because in_progress and waiting need an owner
       and a dispatcher who works a case has taken it.
     - `scheduled_redelivery` on an order under review sends the order back to
-      dispatch (services.requeue_plan) in the same batch, then auto-assigns: the
-      one link from the exception layer to the dispatch system. Still one
-      history line and one version bump.
+      dispatch (services.requeue_plan) in the same batch, then auto-assigns.
+      Still one history line and one version bump.
+    - Resolving a case whose order is under review: with a closing outcome
+      (returned to sender, credited, reshipped, no action needed) the same batch
+      closes the order (services.close_order_plan, under-review -> completed);
+      with any other outcome it is refused (409) unless the same submit is the
+      scheduled_redelivery: the goods still have to reach the customer.
+    - Resolving as returned to sender or reshipped also adds that `system` event
+      to the order's stream.
 
     History lines: [assigned, if taken] then one line for the submit (the work
     action carrying the status change; `status_changed` for a bare note that
@@ -279,6 +308,15 @@ async def act(db: Database, exception_id: int, user, action_type: str, note: str
                 raise Forbidden("Only a manager can reopen a resolved case")
             reopened = True
 
+    order = await repo.get_order(db, case["order_id"])
+    held = order["status"] == "under-review"
+    closes_order = status == "resolved" and held and outcome in CLOSING_OUTCOMES
+    if status == "resolved" and held and not closes_order and action_type != "scheduled_redelivery":
+        raise ConflictError(
+            f"The order is still held under review, so it can't be resolved as {OUTCOME_LABELS[outcome].lower()}."
+            " Schedule the redelivery first, or resolve it as returned to sender, credited, reshipped"
+            " or no action needed.")
+
     stamp = to_iso(now)
     fields: dict = {}
     lines: list[Stmt] = []
@@ -292,12 +330,19 @@ async def act(db: Database, exception_id: int, user, action_type: str, note: str
             fields["owner_id"] = user.id
             lines.append(repo.add_case_action(exception_id, user.id, "assigned", f"{user.name} took the case", stamp))
 
-    order = await repo.get_order(db, case["order_id"])
-    requeue = action_type == "scheduled_redelivery" and order["status"] == "under-review"
+    requeue = action_type == "scheduled_redelivery" and held and not closes_order
+    order_writes: list[Stmt] = []
     if requeue:
         order_guards, order_writes = services.requeue_plan(order["id"], stamp)
         guards += order_guards
         note = f"{note} {services.REDELIVERY_NOTE}" if note else services.REDELIVERY_NOTE
+    elif closes_order:
+        order_guards, order_writes = services.close_order_plan(order["id"], stamp)
+        guards += order_guards
+        note = (f"{note} {services.CLOSE_ORDER_NOTE}" if note
+                else f"{_status_note(status, outcome, waiting_on, False)}. {services.CLOSE_ORDER_NOTE}")
+    if status == "resolved" and outcome in OUTCOME_EVENTS:
+        order_writes = [*order_writes, repo.insert_event(order["id"], "system", outcome, stamp, OUTCOME_EVENTS[outcome])]
 
     move = (current, status) if status is not None else (None, None)
     if reopened:
@@ -312,9 +357,7 @@ async def act(db: Database, exception_id: int, user, action_type: str, note: str
     else:
         lines.append(repo.add_case_action(exception_id, user.id, action_type, note, stamp, *move))
 
-    writes = [repo.update_case(exception_id, stamp, **fields), *lines]
-    if requeue:
-        writes += order_writes
+    writes = [repo.update_case(exception_id, stamp, **fields), *lines, *order_writes]
     await _write(db, case, user, now, writes, guards)
     if requeue:
         await services.auto_assign_quietly(db)

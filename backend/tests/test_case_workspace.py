@@ -129,7 +129,8 @@ def test_drivers_get_403_everywhere(client, db, fresh):
 def test_customer_service_can_read_and_add_notes(lena, db, fresh):
     body = page(lena, fresh["id"])
     assert body["permissions"] == {"can_assign": False, "can_take": False, "can_change_type": False,
-                                   "can_reopen": False, "statuses": [], "action_types": ["note"]}
+                                   "can_reopen": False, "statuses": [], "action_types": ["note"],
+                                   "outcomes": [], "can_analyze": False}
     response = act(lena, fresh["id"], 1, action_type="note", note="Customer called: home after 3 PM.")
     assert response.status_code == 200, response.text
     assert response.json()["version"] == 2
@@ -313,7 +314,8 @@ def test_resolving_needs_an_outcome_from_the_list(jamal, db, fresh):
     good = act(jamal, fresh["id"], 1, action_type="issued_credit", note="$40 credit", status="resolved", outcome="credited")
     assert good.json()["outcome"] == "credited"
     last = history(db, fresh["id"])[-1]
-    assert (last["action_type"], last["note"], last["to_status"]) == ("issued_credit", "$40 credit", "resolved")
+    assert (last["action_type"], last["note"], last["to_status"]) == (
+        "issued_credit", "$40 credit Order closed in dispatch.", "resolved")  # the order was under review
 
 
 def test_one_submit_takes_the_case_logs_the_work_and_moves_it(dana, db, fresh):
@@ -329,7 +331,7 @@ def test_one_submit_takes_the_case_logs_the_work_and_moves_it(dana, db, fresh):
 
 def test_a_bare_status_change_gets_a_default_note(jamal, db, fresh):
     act(jamal, fresh["id"], 1, action_type="note", status="resolved", outcome="returned_to_sender")
-    assert history(db, fresh["id"])[-1]["note"] == "Resolved: returned to sender"
+    assert history(db, fresh["id"])[-1]["note"] == "Resolved: returned to sender. Order closed in dispatch."
 
 
 def test_a_resolved_case_takes_notes_only(jamal, lena, db, fresh):

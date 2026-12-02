@@ -7,7 +7,8 @@ from fastapi.responses import JSONResponse
 from app.config import DEFAULT_SECRET_KEY, IN_WORKER, apply_worker_env, settings
 from app.db import ConflictError, DatabaseConflict, local_db
 from app.exceptions.workspace import Forbidden, Invalid, VersionConflict
-from app.routers import auth, driver, exceptions, intake, manager, staff
+from app.exceptions.analysis import SentimentOff
+from app.routers import auth, driver, exceptions, intake, manager, staff, tickets
 from app.services import NotFoundError
 
 log = logging.getLogger("uvicorn.error")
@@ -41,6 +42,7 @@ app.include_router(manager.router)
 app.include_router(driver.router)
 app.include_router(exceptions.router)
 app.include_router(staff.router)
+app.include_router(tickets.router)
 
 
 @app.exception_handler(NotFoundError)
@@ -66,6 +68,11 @@ async def version_conflict(request: Request, exc: VersionConflict):
 @app.exception_handler(Forbidden)
 async def forbidden(request: Request, exc: Forbidden):
     return JSONResponse({"detail": str(exc)}, status_code=403)
+
+
+@app.exception_handler(SentimentOff)
+async def sentiment_off(request: Request, exc: SentimentOff):
+    return JSONResponse({"detail": str(exc), "code": "sentiment_off"}, status_code=503)
 
 
 @app.exception_handler(Invalid)

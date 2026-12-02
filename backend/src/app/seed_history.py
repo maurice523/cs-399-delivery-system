@@ -91,7 +91,7 @@ COLUMNS = {
                    "cs_text", "cs_sentiment", "cs_sentiment_label", "cs_sentiment_scores", "cs_sentiment_status",
                    "version", "updated_at"],
     "tickets": ["id", "order_id", "exception_id", "staff_id", "imported_batch_id", "category", "customer_text",
-                "created_at"],
+                "created_at", "sentiment", "sentiment_label", "sentiment_scores", "sentiment_status"],
     "exception_actions": ["id", "exception_id", "staff_id", "action_type", "note", "from_status", "to_status",
                           "created_at"],
     "customer_messages": ["id", "exception_id", "staff_id", "body", "created_at"],
@@ -237,7 +237,9 @@ class _Builder:
         for scored, at, staff in tickets:
             self.add("tickets", order_id=order["id"], exception_id=case_id, staff_id=self.staff[staff],
                      imported_batch_id=None, category=TICKET_CATEGORY[case_type],
-                     customer_text=scored["text"], created_at=to_iso(at))
+                     customer_text=scored["text"], created_at=to_iso(at), sentiment=scored["negativity"],
+                     sentiment_label=scored["label"], sentiment_scores=json.dumps(scored["scores"]),
+                     sentiment_status="analyzed")
             log.append((at, staff, "ticket_added", f"Customer ticket: {TICKET_CATEGORY[case_type]}", None, None))
         owner_name = next((s["name"] for s in data.STAFF if s["key"] == owner), None)
         customer = CUSTOMERS[order["customer_id"]]

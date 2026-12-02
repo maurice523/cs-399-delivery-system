@@ -13,6 +13,17 @@ def fast_bcrypt(monkeypatch):
     monkeypatch.setattr(local, "BCRYPT_ROUNDS", 4)
 
 
+@pytest.fixture(autouse=True)
+def sentiment_off(monkeypatch):
+    """Sentiment is off in tests, even when backend/.env points at the real service.
+    Tests that need it turn it on with a fake backend (tests/test_sentiment.py)."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "sentiment_url", None)
+    monkeypatch.setattr(settings, "sentiment_key", None)
+    monkeypatch.setattr(settings, "sentiment_model", None)
+
+
 @pytest.fixture
 def empty_db(tmp_path) -> Database:
     db = Database(tmp_path / "test.db")
@@ -57,3 +68,50 @@ def make_client(monkeypatch):
 
     yield build
     app.dependency_overrides.clear()
+
+
+class FakeSentimentService:
+    """Stands in for the sentiment service: no real model calls in tests.
+
+    `negativity[text]` sets what a text scores (default 0.1); `behaviour` makes
+    every call fail: "timeout", "error" (HTTP 500) or "malformed". `calls` records
+    (url, body, headers) of each call.
+    """
+
+    def __init__(self):
+        self.negativity: dict[str, float] = {}
+        self.behaviour: str | None = None
+        self.calls: list[tuple[str, dict, dict]] = []
+
+    @staticmethod
+    def reply(negativity: float) -> dict:
+        rest = round(1 - negativity, 6)
+        scores = {"negative": negativity, "neutral": round(rest * 0.8, 6), "positive": round(rest * 0.2, 6)}
+        return {"model": "cardiff", "negativity": negativity, "label": max(scores, key=scores.get), "scores": scores}
+
+    async def post_json(self, url, body, headers, timeout):
+        import asyncio
+
+        self.calls.append((url, body, headers))
+        if self.behaviour == "timeout":
+            raise asyncio.TimeoutError()
+        if self.behaviour == "error":
+            return 500, {"detail": "boom"}
+        if self.behaviour == "malformed":
+            return 200, {"label": "negative"}
+        return 200, self.reply(self.negativity.get(body["text"], 0.1))
+
+
+@pytest.fixture
+def fake_sentiment(monkeypatch):
+    """Sentiment on, answered by a FakeSentimentService."""
+    from pydantic import SecretStr
+
+    from app import sentiment
+    from app.config import settings
+
+    service = FakeSentimentService()
+    monkeypatch.setattr(settings, "sentiment_url", "https://sentiment.test/")
+    monkeypatch.setattr(settings, "sentiment_key", SecretStr("test-service-key"))
+    monkeypatch.setattr(sentiment, "post_json", service.post_json)
+    return service

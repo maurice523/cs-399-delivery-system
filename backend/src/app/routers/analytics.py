@@ -5,6 +5,7 @@ definitions (range, rates, Eastern days) are in app/analytics.py.
 """
 
 from datetime import datetime, timezone
+from enum import IntEnum
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
@@ -18,12 +19,20 @@ from app.schemas import ExceptionType, Outcome
 router = APIRouter(prefix="/api/analytics", tags=["analytics"], dependencies=[Depends(require_manager)])
 
 
+class Days(IntEnum):
+    """The dashboard's range picker (analytics.DAYS_CHOICES). An enum, because a query
+    string arrives as text and Literal[7, 30] would refuse "7"."""
+
+    WEEK = 7
+    MONTH = 30
+
+
 def now() -> datetime:
     return datetime.now(timezone.utc).replace(microsecond=0)
 
 
 @router.get("/summary", response_model=SummaryOut)
-async def summary(days: Literal[7, 30] = 30, db: Database = Depends(get_db)):
+async def summary(days: Days = Days.MONTH, db: Database = Depends(get_db)):
     """Everything the dashboard shows, for the last 7 or 30 days (Eastern, today included).
 
     - `totals`: cases detected and deliveries placed in the range, and their rate.
@@ -37,7 +46,7 @@ async def summary(days: Literal[7, 30] = 30, db: Database = Depends(get_db)):
 
     Every tile, bar and cell has `filter`: pass it to GET /api/analytics/cases to list its cases.
     """
-    return await analytics.summary(db, days, now())
+    return await analytics.summary(db, int(days), now())
 
 
 @router.get("/cases", response_model=CaseListOut)

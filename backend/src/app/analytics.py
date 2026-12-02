@@ -59,11 +59,12 @@ DAYPARTS = (
 DAYPART_KEYS = tuple(d[0] for d in DAYPARTS)
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")  # 0 = Monday
 
-# Highlights: a type that is at least HIGHLIGHT_MIN_RATIO times as common in a group
-# as in the rest, on at least HIGHLIGHT_MIN_EXCEPTIONS cases and HIGHLIGHT_MIN_DELIVERIES deliveries.
-HIGHLIGHT_MIN_EXCEPTIONS = 3
+# Highlights (see _highlights): a type at least HIGHLIGHT_MIN_RATIO times as common in a
+# group as elsewhere, on at least HIGHLIGHT_MIN_EXCEPTIONS cases and HIGHLIGHT_MIN_DELIVERIES deliveries.
+HIGHLIGHT_MIN_EXCEPTIONS = 4
 HIGHLIGHT_MIN_DELIVERIES = 10
 HIGHLIGHT_MIN_RATIO = 2.0
+HIGHLIGHT_CHILD_SHARE = 2 / 3  # an inner group holding this share of an outer group's cases replaces it
 HIGHLIGHT_LIMIT = 5
 
 LIST_LIMIT = 500  # case_list returns at most this many rows (count says how many matched)
@@ -282,7 +283,7 @@ async def summary(db: Database, days: int, now: datetime) -> dict:
         "causes": _causes(places, place_counts, in_range, total_deliveries, base),
         "timing": _timing(places, weekday_counts, in_range, base),
         "outcomes": _outcomes(in_range, resolved_in_range, base),
-        "highlights": _highlights(places, place_counts, weekday_counts, in_range, total_deliveries, base),
+        "highlights": _highlights(places, place_counts, weekday_counts, in_range, base),
     }
 
 
@@ -298,7 +299,7 @@ def _headline(cases, in_range, unresolved, resolved_in_range, now, today_iso, ba
         "median_resolve_minutes": {
             "value": median_minutes([_minutes(c["detected_at"], c["resolved_at"]) for c in resolved_in_range]),
             "sample": len(resolved_in_range),
-            "filter": _with(base, status="resolved"),
+            "filter": {**base, "status": "resolved"},
         },
         "open_over_8h": {
             "value": sum(1 for c in unresolved if c["detected_at"] <= long_ago),
@@ -455,111 +456,142 @@ def _outcomes(in_range, resolved_in_range, base) -> dict:
 
 # --- Highlights -----------------------------------------------------------------------------
 
+TYPE_PLURALS = {
+    "delay": "delays",
+    "failed_attempt": "failed attempts",
+    "wrong_address": "wrong addresses",
+    "damaged": "damaged deliveries",
+    "refused": "refusals",
+    "missed_pickup": "missed pickups",
+    "other": "other exceptions",
+}
+
 
 def _highlight(kind, dimension, group, t, a, n, rest_a, rest_n, filt, **extra) -> dict | None:
+    """A candidate when the group has enough cases and deliveries, there is a rest to
+    compare with, and the group's rate is at least HIGHLIGHT_MIN_RATIO times the rest's.
+    With none at all in the rest, `ratio` is None and ranking counts the rest as half a case."""
     if a < HIGHLIGHT_MIN_EXCEPTIONS or n < HIGHLIGHT_MIN_DELIVERIES or rest_n <= 0:
         return None
-    rest_rate = rest_a / rest_n
-    ratio = (a / n) / rest_rate if rest_rate else None  # None: none at all in the rest
-    if ratio is not None and ratio < HIGHLIGHT_MIN_RATIO:
+    rank_ratio = (a / n) / (max(rest_a, 0.5) / rest_n)
+    if rank_ratio < HIGHLIGHT_MIN_RATIO:
         return None
     return {
         "kind": kind, "dimension": dimension, "key": group["key"], "label": group["label"],
         "type": t, "type_label": TYPE_LABELS[t],
         **measure(a, n),
         "rest": measure(rest_a, rest_n),
-        "ratio": round(ratio, 1) if ratio is not None else None,
+        "ratio": round((a / n) / (rest_a / rest_n), 1) if rest_a else None,
+        "rank_ratio": rank_ratio,
         "filter": filt,
         **extra,
     }
 
 
-def _highlights(places: _Places, place_counts, weekday_counts, in_range, total_deliveries, base) -> list[dict]:
-    """Where a type of exception is far more common than elsewhere, most striking first.
+def _summary_text(label: str, item: dict, rest_name: str) -> str:
+    compared = (f"{item['ratio']:g}x {rest_name} ({item['rest']['rate_per_100']:g} per 100)" if item["ratio"]
+                else f"none {rest_name}")
+    return (f"{label}: {item['exceptions']} {TYPE_PLURALS[item['type']]} in {item['deliveries']} deliveries"
+            f" ({item['rate_per_100']:g} per 100), {compared}")
 
-    Groups (carrier, route, city, segment) are compared with all other deliveries;
-    a carrier's weekday with the same carrier's other days. When a group and a
-    group inside it (a city on one route, a route, a carrier's weekday) both stand
-    out for the same type, only the inner one is kept: it is the better explanation.
+
+def _highlights(places: _Places, place_counts, weekday_counts, in_range, base) -> list[dict]:
+    """Where a type of exception is far more common than elsewhere, most striking (highest ratio) first.
+
+    - A group (carrier, route, city, segment) is compared with the other deliveries
+      on carriers that had this type at all in the range. Like with like: failed
+      attempts come from fleet drivers only, so contract carriers aren't the yardstick.
+      `deliveries` and `rest.deliveries` count those carriers' deliveries only.
+    - A carrier's weekday is compared with the same carrier's other weekdays.
+    - With none at all in the rest, `ratio` is None ("none elsewhere"); ranking then
+      counts the rest as half a case, so 3 of 3 doesn't outrank a big real pattern.
+    - Groups inside groups (a city on one route, a route, a carrier's weekday, all
+      inside a carrier): when both stand out for the same type and the inner one
+      holds at least HIGHLIGHT_CHILD_SHARE of the outer one's cases, only the inner
+      one is kept: it says where the problem is (Elizabeth, not NJ-7 or the fleet).
+      An inner group with fewer cases is shown next to the outer one.
     """
-    type_totals = _type_counts(in_range)
     found = []  # (highlight, its own id, ids of the groups it sits inside)
     city_routes: dict[tuple, set] = {}
     for row in [*place_counts, *in_range]:
         city_routes.setdefault((row["city"], row["state"]), set()).add(row["route_id"])
+    carriers_with = {t: {places.carrier_of(c["route_id"]) for c in in_range if c["type"] == t} for t in TYPES}
 
     for dimension in DIMENSIONS:
-        deliveries: dict[tuple, int] = {}
-        for row in place_counts:
-            key = places.group(dimension, row)
-            deliveries[key] = deliveries.get(key, 0) + row["n"]
         counts: dict[tuple, dict[str, int]] = {}
         for case in in_range:
             counts.setdefault(places.group(dimension, case), dict.fromkeys(TYPES, 0))[case["type"]] += 1
-        for key, by_type in counts.items():
-            group = places.describe(dimension, key)
-            n = deliveries.get(key, 0)
-            parents = set()
-            if dimension == "route" and key[0] is not None:
-                parents = {("carrier", (places.carrier_of(key[0]),))}
-            elif dimension == "city" and len(city_routes.get(key, ())) == 1:
-                (route_id,) = city_routes[key]
-                parents = {("route", (route_id if route_id in places.routes else None,)),
-                           ("carrier", (places.carrier_of(route_id),))}
-            for t, a in by_type.items():
-                item = _highlight("group", dimension, group, t, a, n, type_totals[t] - a, total_deliveries - n,
+        for t in TYPES:
+            peers = carriers_with[t]
+            deliveries: dict[tuple, int] = {}
+            for row in place_counts:
+                if places.carrier_of(row["route_id"]) in peers:
+                    key = places.group(dimension, row)
+                    deliveries[key] = deliveries.get(key, 0) + row["n"]
+            peer_deliveries = sum(deliveries.values())
+            type_total = sum(by_type[t] for by_type in counts.values())
+            for key, by_type in counts.items():
+                a, n = by_type[t], deliveries.get(key, 0)
+                group = places.describe(dimension, key)
+                item = _highlight("group", dimension, group, t, a, n, type_total - a, peer_deliveries - n,
                                   {**base, **group["filter"], "type": t})
-                if item:
-                    label = f"{group['label']} ({group['carrier']['name']})" if dimension == "route" and group["carrier"] else group["label"]
-                    item["summary"] = _summary_text(label, item, "the rest")
-                    found.append((item, (dimension, key), parents))
+                if item is None:
+                    continue
+                parents = set()
+                if dimension == "route" and key[0] is not None:
+                    parents = {("carrier", (places.carrier_of(key[0]),))}
+                elif dimension == "city" and len(city_routes.get(key, ())) == 1:
+                    (route_id,) = city_routes[key]
+                    parents = {("route", (route_id if route_id in places.routes else None,)),
+                               ("carrier", (places.carrier_of(route_id),))}
+                label = group["label"]
+                if dimension == "route" and group["carrier"]:
+                    label = f"{label} ({group['carrier']['name']})"
+                elif dimension == "city" and len(city_routes.get(key, ())) == 1:
+                    route = places.routes.get(next(iter(city_routes[key])))
+                    if route:
+                        label = f"{label} (route {route['code']}, {places.carriers[route['carrier_id']]['name']})"
+                item["summary"] = _summary_text(label, item, "elsewhere")
+                found.append((item, (dimension, key), parents))
 
-    # A carrier's weekday against the same carrier's other days.
+    # A carrier's weekday against the same carrier's other weekdays.
     weekday_deliveries = _carrier_weekday_deliveries(places, weekday_counts)
+    carrier_totals: dict[int | None, int] = {}
+    for (carrier_id, _), n in weekday_deliveries.items():
+        carrier_totals[carrier_id] = carrier_totals.get(carrier_id, 0) + n
     cells: dict[tuple, list[str]] = {}
     for case in in_range:
         weekday, daypart = weekday_and_daypart(parse_iso(case["detected_at"]))
         cells.setdefault((places.carrier_of(case["route_id"]), case["type"], weekday), []).append(daypart)
-    carrier_totals: dict[int | None, int] = {}
-    for (carrier_id, _), n in weekday_deliveries.items():
-        carrier_totals[carrier_id] = carrier_totals.get(carrier_id, 0) + n
-    type_totals_by_carrier: dict[tuple, int] = {}
+    carrier_type_totals: dict[tuple, int] = {}
     for (carrier_id, t, _), dayparts in cells.items():
-        type_totals_by_carrier[(carrier_id, t)] = type_totals_by_carrier.get((carrier_id, t), 0) + len(dayparts)
+        carrier_type_totals[(carrier_id, t)] = carrier_type_totals.get((carrier_id, t), 0) + len(dayparts)
     for (carrier_id, t, weekday), dayparts in cells.items():
-        carrier_total = carrier_totals.get(carrier_id, 0)
-        type_total = type_totals_by_carrier[(carrier_id, t)]
         n = weekday_deliveries.get((carrier_id, weekday), 0)
         carrier = places.describe("carrier", (carrier_id,))
         group = {"key": f"{carrier['key']}:{weekday}", "label": f"{carrier['label']} on {WEEKDAYS[weekday]}s"}
         peak = max(DAYPART_KEYS, key=lambda d: (dayparts.count(d), -DAYPART_KEYS.index(d)))
+        day_filter = {**base, "type": t, **places.carrier_filter(carrier_id), "weekday": weekday}
         item = _highlight(
-            "weekday", "carrier_weekday", group, t, len(dayparts), n, type_total - len(dayparts), carrier_total - n,
-            {**base, "type": t, **places.carrier_filter(carrier_id), "weekday": weekday},
+            "weekday", "carrier_weekday", group, t, len(dayparts), n,
+            carrier_type_totals[(carrier_id, t)] - len(dayparts), carrier_totals.get(carrier_id, 0) - n, day_filter,
             carrier=carrier["carrier"], weekday=weekday, weekday_label=WEEKDAYS[weekday],
-            peak_daypart={"key": peak, "label": DAYPARTS[DAYPART_KEYS.index(peak)][1], "count": dayparts.count(peak),
-                          "filter": {**base, "type": t, **places.carrier_filter(carrier_id), "weekday": weekday,
-                                     "daypart": peak}},
+            peak_daypart={"key": peak, "label": DAYPARTS[DAYPART_KEYS.index(peak)][1],
+                          "count": dayparts.count(peak), "filter": {**day_filter, "daypart": peak}},
         )
         if item:
-            text = _summary_text(group["label"], item, "their other days")
+            text = _summary_text(group["label"], item, "on their other days")
             item["summary"] = f"{text}; {dayparts.count(peak)} of {len(dayparts)} in the {peak}"
             found.append((item, ("carrier_weekday", (carrier_id, weekday)), {("carrier", (carrier_id,))}))
 
-    explained = {(parent, item["type"]) for item, _, parents in found for parent in parents}
+    by_id = {(me, item["type"]): item for item, me, _ in found}
+    explained = {
+        (p, item["type"]) for item, _, parents in found for p in parents
+        if (p, item["type"]) in by_id and item["exceptions"] >= HIGHLIGHT_CHILD_SHARE * by_id[(p, item["type"])]["exceptions"]
+    }
     kept = [item for item, me, _ in found if (me, item["type"]) not in explained]
-    kept.sort(key=lambda h: (h["ratio"] is not None, -(h["ratio"] or 0), -h["exceptions"], h["label"], h["type"]))
-    return kept[:HIGHLIGHT_LIMIT]
-
-
-def _summary_text(label: str, item: dict, rest_name: str) -> str:
-    what = f"{item['exceptions']} {item['type_label'].lower()} in {item['deliveries']} deliveries"
-    rest = item["rest"]
-    if item["ratio"] is None:
-        compared = f"none in {rest_name}"
-    else:
-        compared = f"{item['ratio']:g}x {rest_name} ({rest['rate_per_100']:g} per 100)"
-    return f"{label}: {what} ({item['rate_per_100']:g} per 100), {compared}"
+    kept.sort(key=lambda h: (-h["rank_ratio"], -h["exceptions"], h["label"], h["type"]))
+    return [{k: v for k, v in h.items() if k != "rank_ratio"} for h in kept[:HIGHLIGHT_LIMIT]]
 
 
 # --- The drill-down -------------------------------------------------------------------------

@@ -1,17 +1,32 @@
 import { useState } from 'react'
 import { Navigate } from 'react-router-dom'
-import { ACCESS_LOGIN, homePath, useAuth } from '../auth.jsx'
+import { ACCESS_LOGIN, useAuth } from '../auth.jsx'
 import { Banner } from '../components/ui.jsx'
 
 // Shortcuts for the demo accounts. Turn them off with VITE_SHOW_DEMO_LOGINS=false.
 const SHOW_DEMO = import.meta.env.VITE_SHOW_DEMO_LOGINS !== 'false'
 const DEMO_PASSWORD = import.meta.env.VITE_DEMO_PASSWORD || 'demo1234'
-const DEMO_ACCOUNTS = [
-  { label: 'Jamal', note: 'Manager', email: 'jamal@demo.test' },
-  { label: 'Driver 1', email: 'driver1@demo.test' },
-  { label: 'Driver 2', email: 'driver2@demo.test' },
-  { label: 'Driver 3', email: 'driver3@demo.test' },
-  { label: 'Driver 4', email: 'driver4@demo.test' },
+const DEMO_GROUPS = [
+  { title: 'Manager', accounts: [{ label: 'Jamal', email: 'jamal@demo.test' }] },
+  {
+    title: 'Dispatchers',
+    accounts: [
+      { label: 'Dana', email: 'dana@demo.test' },
+      { label: 'Marcus', email: 'marcus@demo.test' },
+      { label: 'Priya', email: 'priya@demo.test' },
+    ],
+  },
+  {
+    title: 'Customer service',
+    accounts: [
+      { label: 'Lena', email: 'lena@demo.test' },
+      { label: 'Omar', email: 'omar@demo.test' },
+    ],
+  },
+  {
+    title: 'Drivers',
+    accounts: [1, 2, 3, 4].map((n) => ({ label: `Driver ${n}`, email: `driver${n}@demo.test` })),
+  },
 ]
 
 export default function Login() {
@@ -21,7 +36,7 @@ export default function Login() {
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
 
-  if (user) return <Navigate to={homePath(user)} replace />
+  if (user) return <Navigate to="/" replace /> // the home route picks the page for the role
 
   if (ACCESS_LOGIN) {
     // Cloudflare Access already asked for a sign-in, so reaching this page means our
@@ -51,7 +66,7 @@ export default function Login() {
   return (
     <main className="login">
       <h1 className="login-title">Routewise</h1>
-      <p className="muted">Sign in to see your orders.</p>
+      <p className="muted">Sign in to see your work.</p>
 
       <form
         className="login-form"
@@ -81,16 +96,20 @@ export default function Login() {
         <section className="demo-logins" aria-labelledby="demo-heading">
           <h2 id="demo-heading">Demo accounts</h2>
           <p className="muted">One tap signs you in. The password for all of them is {DEMO_PASSWORD}.</p>
-          <ul>
-            {DEMO_ACCOUNTS.map((account) => (
-              <li key={account.email}>
-                <button className="btn btn-quiet" disabled={busy} onClick={() => submit(account.email, DEMO_PASSWORD)}>
-                  {account.label}
-                  {account.note && <span className="muted"> ({account.note})</span>}
-                </button>
-              </li>
-            ))}
-          </ul>
+          {DEMO_GROUPS.map((group) => (
+            <div key={group.title} className="demo-group">
+              <h3>{group.title}</h3>
+              <ul>
+                {group.accounts.map((account) => (
+                  <li key={account.email}>
+                    <button className="btn btn-quiet" disabled={busy} onClick={() => submit(account.email, DEMO_PASSWORD)}>
+                      {account.label}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
         </section>
       )}
     </main>

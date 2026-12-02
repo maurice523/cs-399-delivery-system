@@ -21,7 +21,8 @@ export default defineConfig({
   server: {
     port: 5173,
     // Forward API calls to FastAPI so the browser sees one origin (no CORS).
-    proxy: { '/api': 'http://localhost:8000' },
+    // API_PROXY_TARGET=http://localhost:8010 npm run dev points it at a backend on another port.
+    proxy: { '/api': process.env.API_PROXY_TARGET || 'http://localhost:8000' },
   },
   test: {
     environment: 'node', // files that need a DOM say so with `// @vitest-environment jsdom`

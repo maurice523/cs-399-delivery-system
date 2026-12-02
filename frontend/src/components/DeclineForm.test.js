@@ -37,7 +37,14 @@ async function mount(props) {
     textarea: container.querySelector('textarea'),
     button,
     status: () => container.querySelector('[role="status"]')?.textContent ?? null,
+    select: container.querySelector('select'),
     click: (label) => act(async () => button(label).click()),
+    choose: (code) =>
+      act(async () => {
+        const select = container.querySelector('select')
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, code)
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      }),
     type: (text) =>
       act(async () => {
         const textarea = container.querySelector('textarea')
@@ -56,14 +63,66 @@ afterEach(async () => {
   }
 })
 
+const noVoice = { checkAvailable: async () => false }
+
+describe('DeclineForm reason dropdown', () => {
+  it('offers every reason the backend accepts, and starts with none picked', async () => {
+    const view = await mount({ voice: noVoice })
+    const options = [...view.select.options].map((o) => [o.value, o.textContent])
+    expect(options).toEqual([
+      ['', 'Choose a reason'],
+      ['nobody_home', 'Nobody home'],
+      ['wrong_address', 'Wrong address'],
+      ['damaged', 'Damaged'],
+      ['refused', 'Refused'],
+      ['other', 'Other'],
+    ])
+    expect(view.select.value).toBe('')
+    expect(view.select.required).toBe(true)
+    expect(view.container.querySelector(`label[for="${view.select.id}"]`).textContent).toBe('Reason')
+  })
+
+  it('will not confirm without a reason: it says so and moves focus to the list', async () => {
+    const onConfirm = vi.fn()
+    const view = await mount({ onConfirm, voice: noVoice })
+    await view.type('Gate locked')
+    await view.click('Confirm not delivered')
+    expect(onConfirm).not.toHaveBeenCalled()
+    expect(view.container.querySelector('[role="alert"]').textContent).toBe('Choose a reason first.')
+    expect(view.select.getAttribute('aria-invalid')).toBe('true')
+    expect(document.activeElement).toBe(view.select)
+  })
+
+  it('clears the message once a reason is picked, then sends the code and the words', async () => {
+    const onConfirm = vi.fn()
+    const view = await mount({ onConfirm, voice: noVoice })
+    await view.click('Confirm not delivered')
+    await view.choose('damaged')
+    expect(view.container.querySelector('[role="alert"]')).toBeNull()
+    expect(view.select.getAttribute('aria-invalid')).toBeNull()
+    await view.type('Box crushed')
+    await view.click('Confirm not delivered')
+    expect(onConfirm).toHaveBeenCalledWith('damaged', 'Box crushed')
+  })
+
+  it('keeps the message optional', async () => {
+    const onConfirm = vi.fn()
+    const view = await mount({ onConfirm, voice: noVoice })
+    await view.choose('nobody_home')
+    await view.click('Confirm not delivered')
+    expect(onConfirm).toHaveBeenCalledWith('nobody_home', '')
+  })
+})
+
 describe('DeclineForm without voice', () => {
   it('has no Record button when voice input is not available, and typing still works', async () => {
     const onConfirm = vi.fn()
-    const view = await mount({ onConfirm, voice: { checkAvailable: async () => false } })
+    const view = await mount({ onConfirm, voice: noVoice })
     expect(view.button('Record message')).toBeUndefined()
+    await view.choose('refused')
     await view.type('Gate locked')
     await view.click('Confirm not delivered')
-    expect(onConfirm).toHaveBeenCalledWith('Gate locked')
+    expect(onConfirm).toHaveBeenCalledWith('refused', 'Gate locked')
   })
 
   it('has no Record button when the model cannot load', async () => {
@@ -114,8 +173,9 @@ describe('DeclineForm with voice', () => {
     await view.click('Stop recording')
     expect(view.textarea.value).toBe('Nobody was home.')
     expect(view.status()).toBe('Transcribed on this device. Check it before confirming.')
+    await view.choose('nobody_home')
     await view.click('Confirm not delivered')
-    expect(onConfirm).toHaveBeenCalledWith('Nobody was home.')
+    expect(onConfirm).toHaveBeenCalledWith('nobody_home', 'Nobody was home.')
   })
 
   it('adds the spoken text after what was already typed', async () => {
@@ -144,8 +204,9 @@ describe('DeclineForm with voice', () => {
     await view.click('Record message')
     await view.click('Stop recording')
     await view.type('Nobody was home. I left a note.')
+    await view.choose('nobody_home')
     await view.click('Confirm not delivered')
-    expect(onConfirm).toHaveBeenCalledWith('Nobody was home. I left a note.')
+    expect(onConfirm).toHaveBeenCalledWith('nobody_home', 'Nobody was home. I left a note.')
   })
 
   it('holds back Confirm while recording and while turning the message into text', async () => {

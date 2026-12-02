@@ -1,9 +1,13 @@
 import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
-import { homePath, useAuth } from './auth.jsx'
+import { useAuth } from './auth.jsx'
+import TopBar from './components/TopBar.jsx'
+import Case from './pages/Case.jsx'
 import Driver from './pages/Driver.jsx'
 import Login from './pages/Login.jsx'
 import Manager from './pages/Manager.jsx'
+import Queue from './pages/Queue.jsx'
+import { homePath, STAFF_ROLES } from './roles.js'
 
 // The voice lab only exists in development: in a production build this is null and the page's code is left out.
 const VoiceLab = import.meta.env.DEV ? lazy(() => import('./pages/VoiceLab.jsx')) : null
@@ -12,17 +16,33 @@ function Loading() {
   return <p className="page-note">Loading…</p>
 }
 
+// Signed in, but the app has no page for this role. Shown instead of redirecting, so it can't loop.
+function NoPage() {
+  return (
+    <>
+      <TopBar />
+      <main className="page">
+        <p className="page-note">There is no page for your account&apos;s role yet. Ask the manager to check your access.</p>
+      </main>
+    </>
+  )
+}
+
 function Home() {
   const { user } = useAuth()
   if (user === undefined) return <Loading />
-  return <Navigate to={user ? homePath(user) : '/login'} replace />
+  const home = homePath(user)
+  return home ? <Navigate to={home} replace /> : <NoPage />
 }
 
-function RequireRole({ role, children }) {
+function RequireRole({ roles, children }) {
   const { user } = useAuth()
   if (user === undefined) return <Loading />
   if (user === null) return <Navigate to="/login" replace />
-  if (user.role !== role) return <Navigate to={homePath(user)} replace />
+  if (!roles.includes(user.role)) {
+    const home = homePath(user)
+    return home ? <Navigate to={home} replace /> : <NoPage />
+  }
   return children
 }
 
@@ -32,17 +52,34 @@ export default function App() {
       <Route path="/" element={<Home />} />
       <Route path="/login" element={<Login />} />
       <Route
-        path="/manager"
+        path="/queue"
         element={
-          <RequireRole role="manager">
-            <Manager />
+          <RequireRole roles={STAFF_ROLES}>
+            <Queue />
           </RequireRole>
         }
       />
       <Route
+        path="/cases/:id"
+        element={
+          <RequireRole roles={STAFF_ROLES}>
+            <Case />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/orders"
+        element={
+          <RequireRole roles={['manager']}>
+            <Manager />
+          </RequireRole>
+        }
+      />
+      <Route path="/manager" element={<Navigate to="/orders" replace />} />
+      <Route
         path="/driver"
         element={
-          <RequireRole role="driver">
+          <RequireRole roles={['driver']}>
             <Driver />
           </RequireRole>
         }

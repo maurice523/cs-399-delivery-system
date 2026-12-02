@@ -121,7 +121,7 @@ export default function Manager() {
         {error && <Banner>{error} Showing the last data we got.</Banner>}
         {notice && <Banner kind={notice.kind}>{notice.text}</Banner>}
 
-        <h1 className="sr-only">Manager dashboard</h1>
+        <h1 className="sr-only">Orders</h1>
         <ul className="summary" aria-label="Orders by status">
           {STATUSES.map((status) => (
             <li key={status}>

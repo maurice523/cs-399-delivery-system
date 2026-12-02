@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api } from '../api.js'
 import { useAuth } from '../auth.jsx'
+import { driverReasonLabel } from '../cases/labels.js'
 import DeclineForm from '../components/DeclineForm.jsx'
 import TopBar from '../components/TopBar.jsx'
 import { Banner, Empty, Pips, StatusTag, formatWhen } from '../components/ui.jsx'
@@ -54,8 +55,15 @@ export default function Driver() {
 
   const startDelivery = () => act(() => api('/api/me/start-delivery', { method: 'POST' }))
   const finishDelivery = () => act(() => api('/api/me/finish-delivery', { method: 'POST' }))
-  const report = (deliveryId, success, why) =>
-    act(() => api(`/api/deliveries/${deliveryId}/result`, { method: 'POST', body: { success, reason: why || null } }))
+  const delivered = (deliveryId) =>
+    act(() => api(`/api/deliveries/${deliveryId}/result`, { method: 'POST', body: { success: true } }))
+  const notDelivered = (deliveryId, reasonCode, why) =>
+    act(() =>
+      api(`/api/deliveries/${deliveryId}/result`, {
+        method: 'POST',
+        body: { success: false, reason_code: reasonCode, reason: why || null },
+      }),
+    )
 
   if (!board) {
     return (
@@ -101,12 +109,12 @@ export default function Driver() {
                   {declining === o.delivery_id ? (
                     <DeclineForm
                       busy={busy}
-                      onConfirm={(reason) => report(o.delivery_id, false, reason)}
+                      onConfirm={(reasonCode, reason) => notDelivered(o.delivery_id, reasonCode, reason)}
                       onCancel={() => setDeclining(null)}
                     />
                   ) : (
                     <div className="stop-actions">
-                      <button className="btn btn-success btn-big" disabled={busy} onClick={() => report(o.delivery_id, true)}>
+                      <button className="btn btn-success btn-big" disabled={busy} onClick={() => delivered(o.delivery_id)}>
                         Delivered
                       </button>
                       <button
@@ -173,7 +181,11 @@ export default function Driver() {
                     <strong className="tracking">{h.tracking_number}</strong>
                     <p>{h.customer_name}</p>
                     <p className="muted">{formatWhen(h.finished_at)}</p>
-                    {h.failure_reason && <p className="muted">Reason: {h.failure_reason}</p>}
+                    {(h.reason_code || h.failure_reason) && (
+                      <p className="muted">
+                        Reason: {[driverReasonLabel(h.reason_code), h.failure_reason].filter(Boolean).join(' — ')}
+                      </p>
+                    )}
                   </div>
                   <StatusTag status={h.outcome === 'success' ? 'completed' : 'under-review'}>
                     {h.outcome === 'success' ? 'Delivered' : 'Not delivered'}

@@ -6,10 +6,6 @@ const AuthContext = createContext(null)
 // 'cloudflare_access' when deployed: Cloudflare signs people in before the page loads.
 export const ACCESS_LOGIN = import.meta.env.VITE_AUTH_MODE === 'cloudflare_access'
 
-export function homePath(user) {
-  return user.role === 'manager' ? '/manager' : '/driver'
-}
-
 // user: undefined while checking the session, null when signed out.
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(undefined)

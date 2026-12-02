@@ -177,27 +177,50 @@ async def unassign_order(db: Database, order_id: int) -> dict:
     return await repo.get_order(db, order_id)
 
 
+REDELIVERY_NOTE = "Order sent back to dispatch for a redelivery."
+
+
+def requeue_plan(order_id: int, now: str) -> tuple[list[Stmt], list[Stmt]]:
+    """The dispatch half of a redelivery: the order goes from under review back to
+    pending. Returns (guards, writes) for the caller's one batch; the caller runs
+    auto_assign after it commits.
+
+    Two callers, each logging exactly one scheduled_redelivery line on the case
+    in the same batch: the manager's order-board Requeue (requeue_order) and the
+    case workspace's scheduled_redelivery action (exceptions/workspace.py).
+    """
+    return [repo.require_order_status(order_id, "under-review")], [repo.set_order_status(order_id, "pending", now)]
+
+
+async def auto_assign_quietly(db: Database) -> None:
+    """Auto-assign after a write that has already been saved. If it keeps colliding,
+    the order simply waits as pending for the next event to pick it up: the
+    caller's change happened, so it shouldn't be reported as a failure."""
+    try:
+        await auto_assign(db)
+    except ConflictError:
+        pass
+
+
 async def requeue_order(db: Database, order_id: int, staff_id: int | None = None) -> dict:
-    """Send an under-review order back to pending, then auto-assign: a redelivery.
+    """Manager (order board): send an under-review order back to pending, then auto-assign.
 
     A failed delivery is held under review while its case decides what happens
     next. Requeueing is that decision, so it is logged on the order's open case
-    as a scheduled redelivery (by `staff_id`), in the same batch. The case stays
-    open until someone resolves it.
+    as one scheduled_redelivery line (by `staff_id`), with one version bump, in
+    the same batch. The case stays open until someone resolves it.
     """
     order = await _order(db, order_id)
     if order["status"] != "under-review":
         raise ConflictError(f"order is {order['status']}; only under-review orders can be returned to pending")
     case = await repo.open_case_for_order(db, order_id)
     now = now_iso()
-    guards = [repo.require_order_status(order_id, "under-review")]
-    writes = [repo.set_order_status(order_id, "pending", now)]
+    guards, writes = requeue_plan(order_id, now)
     if case:
         guards.append(repo.require_exception_version(case["id"], case["version"]))
         writes += [
             repo.update_case(case["id"], now),
-            repo.add_case_action(case["id"], staff_id, "scheduled_redelivery",
-                                 "Order sent back to dispatch for a redelivery.", now),
+            repo.add_case_action(case["id"], staff_id, "scheduled_redelivery", REDELIVERY_NOTE, now),
         ]
     await db.batch(guards + writes)
     await auto_assign(db)

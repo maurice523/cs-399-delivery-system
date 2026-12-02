@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 OrderStatus = Literal["pending", "assigned", "out-for-delivery", "completed", "under-review"]
 # The literals below mirror app/exceptions/constants.py (the database CHECKs the same lists).
@@ -9,6 +9,13 @@ DriverReason = Literal["nobody_home", "wrong_address", "damaged", "refused", "ot
 ExceptionType = Literal["delay", "failed_attempt", "wrong_address", "damaged", "refused", "missed_pickup", "other"]
 ExceptionStatus = Literal["open", "in_progress", "waiting", "resolved"]
 QueueView = Literal["mine", "unassigned", "all_open", "waiting", "resolved_today"]
+WaitingOn = Literal["customer", "carrier"]
+Outcome = Literal["redelivered", "delivered_late", "address_corrected", "reshipped", "returned_to_sender", "credited",
+                  "no_action_needed"]
+WorkAction = Literal["called_customer", "contacted_carrier", "contacted_driver", "scheduled_redelivery",
+                     "requested_reship", "confirmed_address", "issued_credit", "note"]
+StaffRole = Literal["manager", "dispatcher", "customer_service"]
+TargetStatus = Literal["in_progress", "waiting", "resolved"]  # no change ever leads back to open
 
 
 class LoginRequest(BaseModel):
@@ -202,7 +209,8 @@ class QueueRowOut(BaseModel):
     order_status: OrderStatus
     type: ExceptionType
     status: ExceptionStatus
-    waiting_on: Literal["customer", "carrier"] | None
+    waiting_on: WaitingOn | None
+    waiting_since: str | None  # when it last went to waiting (waiting cases only)
     owner: StaffRef | None
     customer: CustomerRef
     route: RouteRef | None
@@ -213,11 +221,12 @@ class QueueRowOut(BaseModel):
     detected_by: str  # the rule's name, or staff:<id>
     age_minutes: int  # since detection (until resolution, for resolved cases)
     resolved_at: str | None
-    outcome: str | None
-    version: int  # send it back with any write to this case (step 3)
+    outcome: Outcome | None
+    version: int  # send it back with any write to this case
     score: int  # 0-100, the sum of the factors' points
     factors: list[FactorOut]  # every factor, in a fixed order
     chips: list[FactorOut]  # the top three that score, highest first
+    next_action: "NextActionOut"  # the recommended next action, short form
 
 
 class QueueOut(BaseModel):
@@ -225,3 +234,203 @@ class QueueOut(BaseModel):
     generated_at: str
     counts: dict[QueueView, int]  # rows in every view, for the tabs
     rows: list[QueueRowOut]
+
+
+class NextActionOut(BaseModel):
+    rule: str  # which rule of the recommendations table produced it
+    action: str
+
+
+# --- Case workspace ---------------------------------------------------------------
+
+
+class ActionPrefillOut(BaseModel):
+    """The action form, filled in by a recommendation. Same fields as CaseActionIn, minus version."""
+
+    action_type: WorkAction
+    note: str | None
+    status: TargetStatus | None
+    outcome: Outcome | None
+    waiting_on: WaitingOn | None
+
+
+class AlternativeOut(BaseModel):
+    action: str
+    prefill: ActionPrefillOut
+
+
+class RecommendationOut(BaseModel):
+    """What to do next. Nothing happens until a person submits the action form."""
+
+    rule: str  # e.g. "failed_attempt.first", "damaged.waiting_on_customer_over_4h", "delivered", "resolved"
+    action: str
+    why: str
+    customer_update: bool  # the step includes sending the customer an update (draft/send arrive in step 6)
+    prefill: ActionPrefillOut | None  # None: nothing to submit (resolved, or waiting for something)
+    alternatives: list[AlternativeOut]
+
+
+class ActorOut(BaseModel):
+    """Who did it. `staff` has an id and role; the others are labels."""
+
+    kind: Literal["staff", "system", "driver", "carrier", "store", "customer_service", "import"]
+    id: int | None
+    name: str
+    role: StaffRole | None = None
+
+
+class TimelineEntryOut(BaseModel):
+    id: str  # "<source>:<row id>", unique within the timeline
+    at: str
+    source: Literal["event", "ticket", "action", "message"]
+    kind: str  # event_type, ticket category, action_type, or "customer_update"
+    title: str
+    note: str | None  # event note, the customer's words, the action note, or the message body
+    actor: ActorOut
+    origin: Literal["driver_app", "store", "carrier_portal", "cs_ticket", "system"] | None  # events only
+    from_status: ExceptionStatus | None  # actions that changed status
+    to_status: ExceptionStatus | None
+    imported_from: str | None  # the CSV file, for imported events and tickets
+
+
+class DriverRef(BaseModel):
+    id: int
+    name: str
+
+
+class CaseOrderOut(BaseModel):
+    id: int
+    tracking_number: str
+    status: OrderStatus
+    address: str
+    city: str
+    state: str | None
+    package_description: str
+    weight_kg: float
+    created_at: str
+    promised_by: str | None
+    delivered_at: str | None  # completed orders: when the goods arrived
+    driver: DriverRef | None  # who holds it now (assigned / out for delivery)
+
+
+class CustomerDetailOut(CustomerRef):
+    phone: str | None
+
+
+class OtherCaseOut(BaseModel):
+    """Another case on the same order (earlier ones, usually resolved)."""
+
+    id: int
+    type: ExceptionType
+    status: ExceptionStatus
+    outcome: Outcome | None
+    detected_at: str
+    resolved_at: str | None
+
+
+class CasePermissionsOut(BaseModel):
+    """What the viewer may do on this case now. The backend enforces the same rules."""
+
+    can_assign: bool  # POST .../assign
+    can_take: bool  # can_assign, and the viewer isn't the owner already
+    can_change_type: bool  # POST .../type
+    can_reopen: bool  # a manager on a resolved case
+    statuses: list[TargetStatus]  # status changes the viewer may submit with an action
+    action_types: list[WorkAction]
+
+
+class CaseOut(QueueRowOut):
+    """GET /api/exceptions/{id}, and the reply to every write on the case."""
+
+    customer: CustomerDetailOut
+    updated_at: str
+    order: CaseOrderOut
+    recommendation: RecommendationOut
+    timeline: list[TimelineEntryOut]  # oldest first
+    other_cases: list[OtherCaseOut]
+    permissions: CasePermissionsOut
+    generated_at: str
+
+
+def _blank_to_none(value: str | None) -> str | None:
+    return value or None
+
+
+Note = Annotated[str | None, AfterValidator(_blank_to_none)]  # stripped; blank means no note
+
+
+class AssignCaseIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    owner_id: int = Field(gt=0)  # a dispatcher or manager (GET /api/staff: can_own)
+    version: int = Field(ge=1)  # the version you loaded
+
+
+class CaseActionIn(BaseModel):
+    """One submit of the action form: a work action, optionally with a status change."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    action_type: WorkAction
+    note: Note = Field(default=None, max_length=1000)
+    status: TargetStatus | None = None
+    outcome: Outcome | None = None  # required with status "resolved", refused otherwise
+    waiting_on: WaitingOn | None = None  # required with status "waiting", refused otherwise
+    version: int = Field(ge=1)
+
+    @model_validator(mode="after")
+    def fields_match_the_status(self):
+        if (self.status == "resolved") != (self.outcome is not None):
+            raise ValueError("outcome is required to resolve a case, and only then")
+        if (self.status == "waiting") != (self.waiting_on is not None):
+            raise ValueError("waiting_on is required to set a case waiting, and only then")
+        if self.action_type == "note" and self.status is None and self.note is None:
+            raise ValueError("a note needs some text")
+        return self
+
+
+class CaseTypeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    type: ExceptionType
+    note: Note = Field(default=None, max_length=500)  # why, added to the history line
+    version: int = Field(ge=1)
+
+
+class ConflictInfoOut(BaseModel):
+    exception_id: int
+    your_version: int
+    current_version: int  # reload, or retry with this after reviewing
+    updated_at: str
+    seconds_ago: int
+    updated_by: ActorOut  # from the newest history line; kind "system" for automatic updates
+    last_action: dict | None  # {action_type, note} of that line
+
+
+class VersionConflictOut(BaseModel):
+    """409 on a case write when the case changed since you loaded it. Nothing was written."""
+
+    detail: str  # e.g. "Dana updated this case 12s ago. Reload to see it."
+    code: Literal["version_conflict"]
+    conflict: ConflictInfoOut
+
+
+class ErrorOut(BaseModel):
+    """Every other error. 409s also carry `code`: "state" (the case or order is in the wrong
+    state for this) or "changed" (a database rule refused a write made from a stale read)."""
+
+    detail: str
+    code: str | None = None
+
+
+class StaffOut(BaseModel):
+    id: int
+    name: str
+    email: str
+    role: StaffRole
+    can_own: bool  # dispatchers and managers: valid owner_id for POST .../assign
+    open_cases: int  # open cases they own now
+
+
+QueueRowOut.model_rebuild()
+CaseOut.model_rebuild()

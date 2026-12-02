@@ -211,31 +211,146 @@ async def delay_candidates(db: Database, now: str) -> list[dict]:
     )
 
 
-async def queue_cases(db: Database, resolved_since: str) -> list[dict]:
-    """Every case not resolved, plus those resolved at or after `resolved_since`, with
-    what the queue and the priority score need from the order, customer, route and owner.
+# A case with what the queue, the score and the recommendation need from its
+# order, customer, route and owner, and from its own history:
+#   delivered_at    when a completed order arrived: its last `delivered` event, or
+#                   the order's last update for orders from before the event stream
+#   waiting_since   when the case last went to waiting
+#   logged_actions  every action type in its history, comma-separated
+_CASE_COLUMNS = (
+    "e.*,"
+    " o.tracking_number, o.status AS order_status, o.promised_by, o.city, o.state,"
+    " o.customer_id, COALESCE(c.name, o.customer_name) AS customer_name, c.segment,"
+    " COALESCE(c.phone, o.customer_phone) AS customer_phone,"
+    " r.code AS route_code, ca.name AS carrier_name, ca.kind AS carrier_kind,"
+    " s.name AS owner_name,"
+    " CASE WHEN o.status = 'completed' THEN COALESCE("
+    "   (SELECT MAX(se.occurred_at) FROM shipment_events se"
+    "     WHERE se.order_id = o.id AND se.event_type = 'delivered'), o.updated_at) END AS delivered_at,"
+    " (SELECT MAX(wa.created_at) FROM exception_actions wa"
+    "   WHERE wa.exception_id = e.id AND wa.to_status = 'waiting') AS waiting_since,"
+    " (SELECT group_concat(DISTINCT la.action_type) FROM exception_actions la"
+    "   WHERE la.exception_id = e.id) AS logged_actions"
+)
+_CASE_JOINS = (
+    " FROM exceptions e"
+    " JOIN orders o ON o.id = e.order_id"
+    " LEFT JOIN customers c ON c.id = o.customer_id"
+    " LEFT JOIN routes r ON r.id = o.route_id"
+    " LEFT JOIN carriers ca ON ca.id = r.carrier_id"
+    " LEFT JOIN staff s ON s.id = e.owner_id"
+)
 
-    delivered_at is when a completed order arrived: its last `delivered` event,
-    or the order's last update for orders from before the event stream.
-    """
+
+async def queue_cases(db: Database, resolved_since: str) -> list[dict]:
+    """Every case not resolved, plus those resolved at or after `resolved_since` (see _CASE_COLUMNS)."""
     return await db.all(
-        "SELECT e.*,"
-        " o.tracking_number, o.status AS order_status, o.promised_by, o.city, o.state,"
-        " o.customer_id, COALESCE(c.name, o.customer_name) AS customer_name, c.segment,"
-        " r.code AS route_code, ca.name AS carrier_name, ca.kind AS carrier_kind,"
-        " s.name AS owner_name,"
-        " CASE WHEN o.status = 'completed' THEN COALESCE("
-        "   (SELECT MAX(se.occurred_at) FROM shipment_events se"
-        "     WHERE se.order_id = o.id AND se.event_type = 'delivered'), o.updated_at) END AS delivered_at"
-        " FROM exceptions e"
-        " JOIN orders o ON o.id = e.order_id"
-        " LEFT JOIN customers c ON c.id = o.customer_id"
-        " LEFT JOIN routes r ON r.id = o.route_id"
-        " LEFT JOIN carriers ca ON ca.id = r.carrier_id"
-        " LEFT JOIN staff s ON s.id = e.owner_id"
+        f"SELECT {_CASE_COLUMNS}{_CASE_JOINS}"
         " WHERE e.status != 'resolved' OR e.resolved_at >= ?"
         " ORDER BY e.detected_at, e.id",
         (resolved_since,),
+    )
+
+
+async def get_case(db: Database, exception_id: int) -> dict | None:
+    """One case as the queue sees it, plus the order details the case page shows
+    and the driver holding the order now (assigned or out for delivery)."""
+    return await db.first(
+        f"SELECT {_CASE_COLUMNS},"
+        " o.address, o.package_description, o.weight_kg, o.created_at AS order_created_at,"
+        " ad.id AS driver_id, ad.name AS driver_name"
+        f"{_CASE_JOINS}"
+        " LEFT JOIN assigned_orders a ON a.order_id = o.id AND a.is_active = 1"
+        " LEFT JOIN drivers ad ON ad.id = a.driver_id"
+        " WHERE e.id = ?",
+        (exception_id,),
+    )
+
+
+async def get_case_row(db: Database, exception_id: int) -> dict | None:
+    """Just the exceptions row: what a write checks against."""
+    return await db.first("SELECT * FROM exceptions WHERE id = ?", (exception_id,))
+
+
+# The driver behind a driver_app event: the delivery that started or finished at that moment.
+_EVENT_DRIVER = (
+    "(SELECT {col} FROM deliveries d JOIN drivers dr ON dr.id = d.driver_id"
+    " WHERE se.source = 'driver_app' AND d.order_id = se.order_id"
+    " AND (d.started_at = se.occurred_at OR d.finished_at = se.occurred_at) ORDER BY d.id DESC LIMIT 1)"
+)
+
+
+async def order_events(db: Database, order_id: int) -> list[dict]:
+    """Everything that happened to the order, from every source, with the driver
+    (driver_app events) and the file (imported events) it came from."""
+    return await db.all(
+        "SELECT se.*, b.filename AS imported_from,"
+        f" {_EVENT_DRIVER.format(col='dr.id')} AS driver_id,"
+        f" {_EVENT_DRIVER.format(col='dr.name')} AS driver_name"
+        " FROM shipment_events se LEFT JOIN import_batches b ON b.id = se.imported_batch_id"
+        " WHERE se.order_id = ? ORDER BY se.occurred_at, se.id",
+        (order_id,),
+    )
+
+
+async def case_tickets(db: Database, exception_id: int) -> list[dict]:
+    return await db.all(
+        "SELECT t.*, s.name AS staff_name, s.role AS staff_role, b.filename AS imported_from"
+        " FROM tickets t LEFT JOIN staff s ON s.id = t.staff_id"
+        " LEFT JOIN import_batches b ON b.id = t.imported_batch_id"
+        " WHERE t.exception_id = ? ORDER BY t.created_at, t.id",
+        (exception_id,),
+    )
+
+
+async def case_actions(db: Database, exception_id: int) -> list[dict]:
+    """The case history, with who wrote each line (staff_id NULL: the system)."""
+    return await db.all(
+        "SELECT a.*, s.name AS staff_name, s.role AS staff_role"
+        " FROM exception_actions a LEFT JOIN staff s ON s.id = a.staff_id"
+        " WHERE a.exception_id = ? ORDER BY a.created_at, a.id",
+        (exception_id,),
+    )
+
+
+async def case_messages(db: Database, exception_id: int) -> list[dict]:
+    return await db.all(
+        "SELECT m.*, s.name AS staff_name, s.role AS staff_role"
+        " FROM customer_messages m JOIN staff s ON s.id = m.staff_id"
+        " WHERE m.exception_id = ? ORDER BY m.created_at, m.id",
+        (exception_id,),
+    )
+
+
+async def last_case_action(db: Database, exception_id: int) -> dict | None:
+    """The newest line of the case history: who changed the case last."""
+    return await db.first(
+        "SELECT a.*, s.name AS staff_name, s.role AS staff_role"
+        " FROM exception_actions a LEFT JOIN staff s ON s.id = a.staff_id"
+        " WHERE a.exception_id = ? ORDER BY a.id DESC LIMIT 1",
+        (exception_id,),
+    )
+
+
+async def order_cases(db: Database, order_id: int) -> list[dict]:
+    """Every case the order has had, oldest first."""
+    return await db.all(
+        "SELECT id, type, status, outcome, detected_at, resolved_at FROM exceptions"
+        " WHERE order_id = ? ORDER BY detected_at, id",
+        (order_id,),
+    )
+
+
+async def get_staff(db: Database, staff_id: int) -> dict | None:
+    return await db.first("SELECT id, name, email, role FROM staff WHERE id = ?", (staff_id,))
+
+
+async def staff_with_load(db: Database) -> list[dict]:
+    """Every staff member and how many open cases they own."""
+    return await db.all(
+        "SELECT s.id, s.name, s.email, s.role,"
+        " (SELECT COUNT(*) FROM exceptions e WHERE e.owner_id = s.id AND e.status != 'resolved') AS open_cases"
+        " FROM staff s ORDER BY s.name, s.id"
     )
 
 
@@ -518,9 +633,17 @@ CASE_SIGNAL_COLUMNS = (
 )
 
 
+# Columns a person working the case may change (the case workspace).
+CASE_WORK_COLUMNS = ("type", "owner_id", "status", "waiting_on", "outcome", "resolved_at")
+
+
 def update_case(exception_id: int, now: str, **fields) -> Stmt:
-    """Change a case and add 1 to its version. Put require_exception_version first."""
-    unknown = set(fields) - set(CASE_SIGNAL_COLUMNS)
+    """Change a case and add 1 to its version. Put require_exception_version first.
+
+    The database still has the last word: the status trigger, the owner trigger
+    and the CHECKs refuse a bad combination, which rolls the batch back.
+    """
+    unknown = set(fields) - set(CASE_SIGNAL_COLUMNS) - set(CASE_WORK_COLUMNS)
     if unknown:
         raise ValueError(f"not a case column this can change: {sorted(unknown)}")
     sets = "".join(f"{column} = ?, " for column in fields)

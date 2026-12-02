@@ -9,7 +9,7 @@ from datetime import datetime
 
 from app import repo
 from app.db import Database, to_iso
-from app.exceptions import cases, priority
+from app.exceptions import cases, priority, recommend
 from app.local_time import parse_iso, start_of_today
 
 VIEWS = ("mine", "unassigned", "all_open", "waiting", "resolved_today")
@@ -31,7 +31,8 @@ def in_view(view: str, row: dict, user_id: int) -> bool:
 
 
 def queue_row(case: dict, now: datetime) -> dict:
-    """One queue row: the case, who and what it's about, and its score with every factor."""
+    """One queue row: the case, who and what it's about, its score with every factor,
+    and the recommended next action (rule and text; the case page has the full prefill)."""
     ended = parse_iso(case["resolved_at"]) if case["resolved_at"] else now
     age = int((ended - parse_iso(case["detected_at"])).total_seconds() // 60)
     return {
@@ -42,6 +43,7 @@ def queue_row(case: dict, now: datetime) -> dict:
         "type": case["type"],
         "status": case["status"],
         "waiting_on": case["waiting_on"],
+        "waiting_since": case["waiting_since"] if case["status"] == "waiting" else None,
         "owner": {"id": case["owner_id"], "name": case["owner_name"]} if case["owner_id"] else None,
         "customer": {"id": case["customer_id"], "name": case["customer_name"], "segment": case["segment"]},
         "route": (
@@ -59,7 +61,13 @@ def queue_row(case: dict, now: datetime) -> dict:
         "outcome": case["outcome"],
         "version": case["version"],
         **priority.score(case, now),
+        "next_action": next_action(case, now),
     }
+
+
+def next_action(case: dict, now: datetime) -> dict:
+    advice = recommend.recommend(case, now)
+    return {"rule": advice["rule"], "action": advice["action"]}
 
 
 def sort_rows(view: str, rows: list[dict]) -> list[dict]:

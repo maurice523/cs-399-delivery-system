@@ -6,7 +6,8 @@ from fastapi.responses import JSONResponse
 
 from app.config import DEFAULT_SECRET_KEY, IN_WORKER, apply_worker_env, settings
 from app.db import ConflictError, DatabaseConflict, local_db
-from app.routers import auth, driver, exceptions, intake, manager
+from app.exceptions.workspace import Forbidden, Invalid, VersionConflict
+from app.routers import auth, driver, exceptions, intake, manager, staff
 from app.services import NotFoundError
 
 log = logging.getLogger("uvicorn.error")
@@ -39,6 +40,7 @@ app.include_router(intake.router)
 app.include_router(manager.router)
 app.include_router(driver.router)
 app.include_router(exceptions.router)
+app.include_router(staff.router)
 
 
 @app.exception_handler(NotFoundError)
@@ -48,11 +50,27 @@ async def not_found(request: Request, exc: NotFoundError):
 
 @app.exception_handler(ConflictError)
 async def conflict(request: Request, exc: ConflictError):
+    """409. `code` tells the kinds apart: "state" (not possible in the current state),
+    "changed" (a database rule refused a write made from a stale read)."""
     if isinstance(exc, DatabaseConflict):
-        detail = "That just changed. Refresh and try again."
-    else:
-        detail = str(exc)
-    return JSONResponse({"detail": detail}, status_code=409)
+        return JSONResponse({"detail": "That just changed. Refresh and try again.", "code": "changed"}, status_code=409)
+    return JSONResponse({"detail": str(exc), "code": "state"}, status_code=409)
+
+
+@app.exception_handler(VersionConflict)
+async def version_conflict(request: Request, exc: VersionConflict):
+    """409 on a case write made from an old version: who changed it, when, and the version now."""
+    return JSONResponse({"detail": str(exc), "code": "version_conflict", "conflict": exc.info}, status_code=409)
+
+
+@app.exception_handler(Forbidden)
+async def forbidden(request: Request, exc: Forbidden):
+    return JSONResponse({"detail": str(exc)}, status_code=403)
+
+
+@app.exception_handler(Invalid)
+async def invalid(request: Request, exc: Invalid):
+    return JSONResponse({"detail": str(exc)}, status_code=422)
 
 
 @app.middleware("http")

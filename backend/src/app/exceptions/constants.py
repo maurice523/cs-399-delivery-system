@@ -97,3 +97,51 @@ CHANGE_ACTIONS = (
     "message_sent",
 )
 ACTION_TYPES = WORK_ACTIONS + CHANGE_ACTIONS
+
+# Who may own a case (the database trigger trg_exceptions_owner_can_own_* has the same list).
+OWNER_ROLES = ("manager", "dispatcher")
+
+OUTCOME_LABELS = {
+    "redelivered": "Redelivered",
+    "delivered_late": "Delivered late",
+    "address_corrected": "Address corrected",
+    "reshipped": "Reshipped",
+    "returned_to_sender": "Returned to sender",
+    "credited": "Credited",
+    "no_action_needed": "No action needed",
+}
+STATUS_LABELS = {"open": "open", "in_progress": "in progress", "waiting": "waiting", "resolved": "resolved"}
+
+# Titles for the case timeline.
+ACTION_LABELS = {
+    "called_customer": "Called the customer",
+    "contacted_carrier": "Contacted the carrier",
+    "contacted_driver": "Contacted the driver",
+    "scheduled_redelivery": "Scheduled a redelivery",
+    "requested_reship": "Requested a reship",
+    "confirmed_address": "Confirmed the address",
+    "issued_credit": "Issued a credit",
+    "note": "Note",
+    "opened": "Case opened",
+    "assigned": "Assigned",
+    "status_changed": "Status changed",
+    "type_changed": "Type changed",
+    "reopened": "Reopened",
+    "ticket_added": "Ticket added",
+    "event_added": "New event",
+    "message_sent": "Customer update sent",
+}
+EVENT_LABELS = {
+    "order_placed": "Order placed",
+    "out_for_delivery": "Out for delivery",
+    "delivered": "Delivered",
+    "not_delivered": "Not delivered",
+    "picked_up": "Picked up",
+    "pickup_missed": "Pickup missed",
+    "in_transit": "In transit",
+    "delay_reported": "Delay reported",
+    "damaged": "Damaged in transit",
+    "customer_contact": "Customer contact",
+    "returned_to_sender": "Returned to sender",
+    "reshipped": "Reshipped",
+}

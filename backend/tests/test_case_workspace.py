@@ -586,8 +586,11 @@ def test_waiting_on_the_customer_over_4h_escalates_on_the_page(dana, db, fresh):
 
 def test_the_timeline_merges_every_source_in_time_order(dana, db):
     """The seeded resolved case with a sent update; and the seeded delay case with a ticket."""
-    resolved = next(r for r in dana.get("/api/exceptions", params={"view": "resolved_today"}).json()["rows"]
-                    if r["type"] == "damaged")
+    # The hand-written case resolved 2 hours ago (seed_data.RECENT_CASES). Found directly, because
+    # just after midnight Eastern it is no longer in the "Resolved today" view.
+    resolved = sync_db(db).first(
+        "SELECT id FROM exceptions WHERE type = 'damaged' AND outcome = 'reshipped' ORDER BY resolved_at DESC LIMIT 1"
+    )
     entries = page(dana, resolved["id"])["timeline"]
     assert [e["at"] for e in entries] == sorted(e["at"] for e in entries)
     assert {e["source"] for e in entries} == {"event", "action", "message"}

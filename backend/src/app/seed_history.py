@@ -34,6 +34,8 @@ from app.exceptions.constants import (
 
 RANDOM_SEED = 399
 HISTORY_DAYS = 30
+# History stays at least this far behind now; the last hours belong to seed_data.RECENT_CASES.
+HISTORY_CLEARANCE = timedelta(hours=4)
 # The seed's local time: US Eastern, standard time (it ignores daylight saving).
 LOCAL = timezone(timedelta(hours=-5), "EST")
 TRACKING_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -287,6 +289,10 @@ class _Builder:
         customer = self.pick_customer()
         created = self.local(day, 7) + timedelta(minutes=rng.randint(0, 270))
         promised = self.promised_for(day, customer["segment"])
+        if promised > self.now - HISTORY_CLEARANCE:
+            # History is finished business: a next-day promise that would land after now
+            # (yesterday's, or Saturday's on a Monday morning) becomes a same-day one.
+            promised = self.local(day, 17)
         delivered = max(promised - timedelta(minutes=rng.randint(20, 360)), created + timedelta(minutes=90))
         order = self.add_order(route, city, customer, None, created, promised, "completed")
 

@@ -64,8 +64,8 @@ def test_seed_has_30_days_of_history(db):
     orders = count(db, "SELECT id FROM orders")
     assert 550 <= orders <= 680
     oldest = sync_db(db).first("SELECT MIN(created_at) AS t FROM orders")["t"]
-    days = (datetime.now(timezone.utc) - datetime.fromisoformat(oldest.replace("Z", "+00:00"))).days
-    assert days in (30, 31)
+    oldest_day = datetime.fromisoformat(oldest.replace("Z", "+00:00")).astimezone(seed_history.LOCAL).date()
+    assert (datetime.now(seed_history.LOCAL).date() - oldest_day).days == 30  # the 30 Eastern days before today
     without_events = count(db, "SELECT id FROM orders WHERE id NOT IN (SELECT order_id FROM shipment_events)")
     assert without_events == 0  # the live demo orders have their order_placed event too
 
@@ -185,6 +185,24 @@ def test_tristate_misses_pickups_on_friday_afternoons(history):
     fridays = sum(map(friday_afternoon, missed))
     # Friday afternoons are 1 of about 6 working days, but hold far more than 1/6 of the misses.
     assert fridays >= 0.35 * len(missed)
+
+
+@pytest.mark.parametrize("hour", [0, 1, 5, 9, 13, 17, 21, 23])
+@pytest.mark.parametrize("weekday", range(7))
+def test_history_is_never_in_the_future_at_any_hour(weekday, hour):
+    """Built at any Eastern hour on any weekday, nothing in the seed is later than now."""
+    monday = datetime(2026, 12, 7, tzinfo=seed_history.LOCAL)
+    now = (monday + timedelta(days=weekday, hours=hour, minutes=30)).astimezone(timezone.utc)
+    rows = seed_history.build(now, STAFF_IDS)
+    limit = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    times = (
+        [e["occurred_at"] for e in rows["shipment_events"]]
+        + [a["created_at"] for a in rows["exception_actions"]]
+        + [t["created_at"] for t in rows["tickets"]]
+        + [b["created_at"] for b in rows["import_batches"]]
+        + [o["updated_at"] for o in rows["orders"]]
+    )
+    assert max(times) <= limit
 
 
 # --- Seeding again ----------------------------------------------------------------------

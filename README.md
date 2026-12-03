@@ -1,18 +1,27 @@
-# Routewise: package tracking MVP
+# Routewise: delivery exception management
 
-Orders arrive from a store website, get assigned to a free driver automatically, and move through
-`pending → assigned → out-for-delivery → completed` (or `under-review` when a delivery fails).
-Jamal, the manager, can step in at any point. The full design and the reasons behind it are in [PLAN.md](PLAN.md).
+Routewise helps a regional delivery company find, rank and resolve disrupted deliveries without replacing its transportation system. The brief it answers is [docs/problem_statement.md](docs/problem_statement.md).
+
+- **Detection.** Events from drivers, carriers, customer service and the store are gathered per order. Rules turn the problems into **cases**: delays, failed attempts, wrong addresses, damage, refusals and missed pickups.
+- **Queue.** Each case gets a **priority score out of 100**, and the queue is sorted by it. 80 points come from rules (deadline, delay, customer segment, severity). 20 come from the tone of the driver's message and the customer's ticket, scored by a small open-source sentiment model. Every case shows how its score adds up.
+- **Case workspace.** Dispatchers work a case through to an outcome: an owner, a status, actions, a timeline and a recommended next step. If two people edit the same case at once, the second is warned and nothing is lost.
+- **Customer service.** Staff log tickets and draft customer updates from templates.
+- **Manager tools.** The manager imports carrier and ticket CSV files and has a dashboard of recurring causes.
+
+**Current development:** the build plan, the decisions behind it and the build status are in [docs/plans/exception-management.md](docs/plans/exception-management.md). Start with its "Where things stand" section. `docs/` is git-ignored, so the plan exists only on the development machine. The architecture and commands for working on the code are in [CLAUDE.md](CLAUDE.md).
+
+## The parts
 
 | Part | Folder | Local address |
 |---|---|---|
-| API (FastAPI + SQLite) | `backend/` | http://localhost:8000 |
-| Manager and driver app (React) | `frontend/` | http://localhost:5173 |
-| Fake store website (React) | `storefront/` | http://localhost:5174 |
+| API (FastAPI; SQLite locally, Cloudflare D1 when deployed) | `backend/` | http://localhost:8000 |
+| Staff and driver app (React + Vite) | `frontend/` | http://localhost:5173 |
+| Fake store website that sends orders (React + Vite) | `storefront/` | http://localhost:5174 |
+| Sentiment service (open-source `cardiff` model, Google Cloud Run) | `sentiment-service/` | http://localhost:8001 |
 
 ## Run it
 
-You need [uv](https://docs.astral.sh/uv/) (Python 3.13) and Node.js. Use three terminals.
+You need [uv](https://docs.astral.sh/uv/) (Python 3.13) and Node.js. Use one terminal per part.
 
 ```bash
 cd backend && uv sync && uv run uvicorn app.main:app --reload --app-dir src
@@ -26,79 +35,78 @@ cd frontend && npm install && npm run dev
 cd storefront && npm install && npm run dev
 ```
 
-The first start of the API creates `backend/delivery.db` and fills it with Jamal, 4 drivers and 20 orders
-(12 assigned, 8 pending). Both web apps forward `/api` to the API, so no extra setup is needed.
+The first start of the API creates `backend/delivery.db`. It fills the database with the staff accounts, 4 drivers, 30 days of delivery history with resolved cases, about 10 cases open right now, and 20 live orders. Both web apps forward `/api` to the API.
+
+**Sentiment is optional.** Without `SENTIMENT_URL`, everything works and messages show as "not analyzed". To score messages, run the service locally or point the backend at the deployed one (see [Settings](#settings)). The service, the model choice and its bake-off notebook are described in [sentiment-service/README.md](sentiment-service/README.md).
 
 ## Demo logins
 
-Open http://localhost:5173. The login page has one-tap buttons for these accounts, all with the password `demo1234`.
+Open http://localhost:5173. The login page has one-tap buttons for every account. The password is `demo1234`.
 
-| Who | Email |
-|---|---|
-| Jamal (manager) | `jamal@demo.test` |
-| Drivers 1 to 4 | `driver1@demo.test` … `driver4@demo.test` |
+| Role | Accounts | What they do |
+|---|---|---|
+| Manager | `jamal@demo.test` | Everything, plus the dashboard, CSV import and the order board |
+| Dispatcher | `dana@`, `marcus@`, `priya@demo.test` | Work the queue, own cases, change status and type, send customer updates |
+| Customer service | `lena@`, `omar@demo.test` | Log tickets, add notes, send customer updates |
+| Driver | `driver1@` … `driver4@demo.test` | Deliver orders; report "Not delivered" with a reason and an optional typed or spoken message |
 
 ## Try it
 
-1. Sign in as Jamal. Pending shows 8 orders, because every driver already holds 3.
-2. In a private window (a browser keeps one login per address, so a normal window would sign Jamal out), sign in as a driver and press **Start delivery**, then mark each order **Delivered** or **Not delivered**.
-3. When the driver reports the last order of the run, they are topped up with pending orders automatically.
-4. A not-delivered order appears in Jamal's **Under review** list. **Return to pending** puts it back in the queue.
-5. Open http://localhost:5174, press **Fill with sample data**, then **Place order**. The order shows up in the manager's view within a few seconds.
+1. Sign in as Dana. The queue lists open cases by score, and each row shows the parts of its score.
+2. In a private window, sign in as Driver 1. Press **Start delivery**, then **Not delivered**, pick **Damaged**, and add a message.
+   - Within a few seconds, the case appears in Dana's queue. Screens refresh every 3 seconds.
+3. Open http://localhost:5174, fill in an order and place it. Drivers receive it automatically.
 
-Screens refresh every 3 seconds, so changes made in one window appear in the others.
+## Seed data
 
-## Voice input
+The seed is fixed, so the same day always gives the same data, and its times are relative to now, so it always looks current. It contains three patterns for the dashboard to reveal:
 
-On the **Not delivered** form, a driver can press **Record message** and speak the reason. The app turns it into text on their own device (nothing is uploaded) and puts it in the reason box to check and edit before confirming. The design, the model comparison and the test results are in [docs/plans/voice-message.md](docs/plans/voice-message.md).
+- Keystone Freight damages packages on route PA-3 about three times as often as anyone else.
+- Wrong addresses cluster in Elizabeth, on route NJ-7.
+- Tri-State Couriers' missed pickups bunch up on Friday afternoons.
 
-**One-time setup** on every machine (needs internet, about 78 MB, safe to run again):
+To wipe the data and seed it again:
 
 ```bash
-cd frontend && npm install && npm run fetch-model
+cd backend/src && uv run python -m app.seed --reset
 ```
-
-The model and the runtime files go into `frontend/public/models/` and `frontend/public/ort/`, which git ignores. If `huggingface.co` is blocked on your network, copy `frontend/public/models/` from a teammate who has already run it.
-
-**Using it:** sign in as a driver, press **Start delivery**, then **Not delivered**, then **Record message**. The browser asks for the microphone the first time. Speak for up to 30 seconds and press **Stop recording**; after a couple of seconds the text appears in the box.
-
-**Good to know**
-- Chrome is the target browser. The microphone only works on `localhost` or an `https` address.
-- If the model hasn't been downloaded, or the browser can't record, the Record button simply doesn't appear and typing works as before.
-- The model is set in `frontend/voice-model.json` (currently Moonshine tiny, the largest model that fits Cloudflare Pages' 25 MiB per-file limit). To switch, change `modelId` there and run `npm run fetch-model`.
-- To compare models with your own voice, run `npm run dev` and open http://localhost:5173/voice-lab (development only). Add audio files, or record clips, type what was said, and run. Fetch the other candidates first with `npm run fetch-model -- --model onnx-community/moonshine-base-ONNX` (also `onnx-community/whisper-tiny.en` and `onnx-community/moonshine-tiny-ONNX`).
-- `npm run build` copies everything in `frontend/public/` into `frontend/dist/`, so before building for a release keep only the model you use in `frontend/public/models/`.
-
-## Rules in one place
-
-- A driver is **free** when they are not out on a delivery and hold fewer than 3 orders. Free drivers get the oldest pending order, fewest-orders-first.
-- **Start delivery** takes all of a driver's assigned orders out at once.
-- The manager can reassign or unassign orders that are not yet out for delivery. Unassigning holds an order as pending until it is assigned or **Auto-assign now** is pressed.
 
 ## Tests
 
 ```bash
 cd backend && uv run pytest
-```
-
-```bash
 cd frontend && npm test
+cd sentiment-service && uv run pytest
 ```
 
-## Reset the demo data
+## Voice input
+
+On the **Not delivered** form, a driver can press **Record message** and speak. The speech becomes text on their own device; nothing is uploaded.
+
+The model is Moonshine tiny, set in `frontend/voice-model.json`. Download it once per machine (about 78 MB):
 
 ```bash
-cd backend && uv run python -m app.seed --reset
+cd frontend && npm run fetch-model
 ```
+
+If the model hasn't been downloaded, or the browser can't record, the button doesn't appear and typing still works. The design and the model comparison are in [docs/plans/voice-message.md](docs/plans/voice-message.md).
 
 ## Settings
 
-Backend settings live in `backend/.env` (see `backend/.env.example`). Set your own `SECRET_KEY` before putting
-this anywhere other than your laptop. The two web apps have optional `.env.local` files too
-(`frontend/.env.example`, `storefront/.env.example`).
+Backend settings live in `backend/.env`, with a template in `backend/.env.example`. Set your own `SECRET_KEY` before running anywhere other than your laptop.
 
-## Deploying later
+To turn sentiment on, set two things:
+- `SENTIMENT_URL`: the service address
+- `SENTIMENT_KEY`: the service's shared `SERVICE_KEY`
 
-Deploying to Cloudflare (Pages, a Python Worker, D1 and Access) at routewise.mauriceneme.com: see [docs/cloudflare-setup.md](docs/cloudflare-setup.md) and [PLAN.md](PLAN.md#cloudflare-deployment).
-The code is already arranged for it: all database access goes through `backend/src/app/db.py`, the schema is plain SQL in
-`backend/migrations/`, and login is behind one switch in `backend/src/app/auth/`.
+Keep the key out of git.
+
+The two web apps have optional `.env.local` files (`frontend/.env.example`, `storefront/.env.example`).
+
+## Deploying
+
+Everything runs on Cloudflare at `routewise.mauriceneme.com`:
+- the API as a Python Worker with D1;
+- the frontend and the storefront as static-asset Workers.
+
+The sentiment service runs on Google Cloud Run. The steps are in [docs/cloudflare-setup.md](docs/cloudflare-setup.md) and [sentiment-service/README.md](sentiment-service/README.md).

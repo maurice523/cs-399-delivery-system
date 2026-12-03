@@ -19,12 +19,13 @@ Routewise is a CS-399 project. It began as a dispatch MVP: orders, auto-assign, 
 
 `README.md` describes the product and how to run it. The live plan, decisions and build status are in **`docs/plans/exception-management.md`**. Read its "Where things stand" section first. `docs/` is git-ignored, so that file exists only locally.
 
-Three parts:
+Four parts:
 
 | Folder | What |
 |---|---|
 | `backend/` | FastAPI API (Python 3.13, uv). Runs locally on SQLite, and on Cloudflare as a Python Worker (Pyodide) with D1 |
 | `frontend/` | React + Vite (JavaScript, plain CSS) app for staff (manager, dispatcher, customer service) and drivers |
+| `storefront/` | A small fake store website that posts orders to `POST /api/intake/orders` |
 | `sentiment-service/` | A separate uv project: a small open-source sentiment model (`cardiff`, 8-bit ONNX) behind FastAPI, deployed on Google Cloud Run. `bakeoff/bakeoff.ipynb` documents the model choice |
 
 ## Commands
@@ -40,7 +41,7 @@ cd backend/src && uv run python -m app.seed --reset                    # wipe an
 DATABASE_PATH=/some/scratch.db uv run uvicorn ...                      # use a throwaway DB instead of backend/delivery.db
 ```
 
-Frontend:
+Frontend and storefront:
 
 ```bash
 cd frontend && npm install && npm run dev        # :5173, proxies /api to :8000
@@ -49,6 +50,7 @@ cd frontend && npm test                          # vitest + node script tests
 cd frontend && npx vitest run src/pages/Queue.test.jsx   # one file
 cd frontend && npm run lint && npm run build     # oxlint; build
 cd frontend && npm run fetch-model               # one-time download of the in-browser voice model
+cd storefront && npm run dev                     # :5174
 ```
 
 Sentiment service:

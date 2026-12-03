@@ -21,6 +21,7 @@
     // SECRET_KEY and DEMO_PASSWORD are not here: they are set as secrets.
     "AUTH_MODE": "local",
     "SEED_ON_EMPTY": "false",
-    "COOKIE_SECURE": "true"
+    "COOKIE_SECURE": "true",
+    "INTAKE_ALLOWED_ORIGINS": "https://routewise-store.mauriceneme.com"
   }
 }

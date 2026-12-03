@@ -7,18 +7,26 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>
   :root {
-    --bar: #121a26;
-    --bar-line: #263244;
-    --ink: #e8edf4;
-    --ink-soft: #9aa7b8;
-    --accent: #b8322a;
+    color-scheme: light dark;
+    --bar: light-dark(#d6cebf, #151a18);
+    --bar-line: light-dark(rgba(36, 43, 39, 0.16), rgba(255, 255, 255, 0.12));
+    --ink: light-dark(#242b27, #eceee8);
+    --ink-soft: light-dark(#4a564d, #b5beb4);
+    --accent: light-dark(#294b39, #a6dcc2);
+    --on-accent: light-dark(#ffffff, #0f211a);
+    --focus: light-dark(#1d4e9e, #a9ccff);
+    --glass: light-dark(rgba(255, 255, 255, 0.78), rgba(30, 36, 33, 0.82));
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body {
     display: flex;
     flex-direction: column;
-    background: var(--bar);
+    background-color: var(--bar);
+    background-image:
+      radial-gradient(52rem 30rem at 8% -10%, light-dark(#f1e6d2, #2a3a31), transparent 62%),
+      radial-gradient(46rem 30rem at 96% 0%, light-dark(#b9d1c0, #1f3a35), transparent 58%);
+    background-attachment: fixed;
     color: var(--ink);
     font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
@@ -26,31 +34,39 @@
     display: flex;
     align-items: center;
     gap: 1.25rem;
-    padding: 0 1rem;
+    padding: 0.35rem 0.6rem 0.35rem 1.1rem;
     min-height: 3rem;
-    border-bottom: 1px solid var(--bar-line);
+    margin: 0.6rem 0.6rem 0.5rem;
+    border: 1px solid light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.1));
+    border-radius: 27px;
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(22px) saturate(1.2);
+    backdrop-filter: blur(22px) saturate(1.2);
+    box-shadow: inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.09)), 0 22px 44px -22px light-dark(rgba(70, 52, 28, 0.38), rgba(0, 0, 0, 0.6));
     flex-wrap: wrap;
   }
-  .brand { font-weight: 700; letter-spacing: 0.01em; white-space: nowrap; }
-  .brand span { color: var(--ink-soft); font-weight: 400; }
+  .brand { font-weight: 800; letter-spacing: -0.02em; white-space: nowrap; color: var(--accent); }
+  .brand span { color: var(--ink-soft); font-weight: 500; letter-spacing: 0; }
   [role="tablist"] { display: flex; gap: 0.25rem; flex-wrap: wrap; }
   [role="tab"] {
     appearance: none;
     border: 0;
-    border-bottom: 2px solid transparent;
+    border-radius: 999px;
     background: none;
     color: var(--ink-soft);
     font: inherit;
-    padding: 0.85rem 0.75rem 0.7rem;
+    font-weight: 600;
+    padding: 0.5rem 0.95rem;
     cursor: pointer;
   }
-  [role="tab"]:hover { color: var(--ink); }
-  [role="tab"][aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
-  [role="tab"]:focus-visible { outline: 2px solid var(--ink-soft); outline-offset: -2px; border-radius: 4px; }
+  [role="tab"]:hover { color: var(--ink); background: light-dark(rgba(36, 43, 39, 0.07), rgba(255, 255, 255, 0.08)); }
+  [role="tab"][aria-selected="true"] { color: var(--on-accent); background: var(--accent); }
+  [role="tab"]:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
   .links { margin-left: auto; display: flex; gap: 1rem; white-space: nowrap; }
-  .links a { color: var(--ink-soft); text-decoration: none; }
+  .links a { color: var(--ink-soft); text-decoration: none; font-weight: 600; border-radius: 6px; }
   .links a:hover { color: var(--ink); text-decoration: underline; }
-  main { position: relative; flex: 1; }
+  .links a:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  main { position: relative; flex: 1; margin: 0 0.6rem 0.6rem; border-radius: 17px; overflow: hidden; border: 1px solid var(--bar-line); }
   /* Every diagram stays loaded, so it keeps its zoom and selection. Hidden ones keep their size
      (visibility, not display: none) so the diagram measures its canvas correctly. */
   iframe {

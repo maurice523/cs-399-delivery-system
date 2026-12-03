@@ -112,6 +112,13 @@ export default function Login() {
           ))}
         </section>
       )}
+
+      {/* A plain link, not a router Link: /docs/ is a static page outside the app (frontend/public/docs/). */}
+      <footer className="login-footer">
+        <a className="btn btn-quiet" href="/docs/">
+          Look at our architecture
+        </a>
+      </footer>
     </main>
   )
 }

@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Routewise · Architecture</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bar: #121a26;
+    --bar-line: #263244;
+    --ink: #e8edf4;
+    --ink-soft: #9aa7b8;
+    --accent: #b8322a;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex;
+    flex-direction: column;
+    background: var(--bar);
+    color: var(--ink);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+    padding: 0 1rem;
+    min-height: 3rem;
+    border-bottom: 1px solid var(--bar-line);
+    flex-wrap: wrap;
+  }
+  .brand { font-weight: 700; letter-spacing: 0.01em; white-space: nowrap; }
+  .brand span { color: var(--ink-soft); font-weight: 400; }
+  [role="tablist"] { display: flex; gap: 0.25rem; flex-wrap: wrap; }
+  [role="tab"] {
+    appearance: none;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--ink-soft);
+    font: inherit;
+    padding: 0.85rem 0.75rem 0.7rem;
+    cursor: pointer;
+  }
+  [role="tab"]:hover { color: var(--ink); }
+  [role="tab"][aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+  [role="tab"]:focus-visible { outline: 2px solid var(--ink-soft); outline-offset: -2px; border-radius: 4px; }
+  .links { margin-left: auto; display: flex; gap: 1rem; white-space: nowrap; }
+  .links a { color: var(--ink-soft); text-decoration: none; }
+  .links a:hover { color: var(--ink); text-decoration: underline; }
+  main { position: relative; flex: 1; }
+  /* Every diagram stays loaded, so it keeps its zoom and selection. Hidden ones keep their size
+     (visibility, not display: none) so the diagram measures its canvas correctly. */
+  iframe {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: #fff;
+    visibility: hidden;
+  }
+  iframe.active { visibility: visible; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Routewise <span>· How it's built</span></div>
+  <nav role="tablist" aria-label="Diagrams">
+    <button role="tab" id="tab-system" aria-controls="panel-system" data-slug="system" data-src="architecture.html">System architecture</button>
+    <button role="tab" id="tab-workflow" aria-controls="panel-workflow" data-slug="workflow" data-src="workflow.html">Exception → resolved case</button>
+    <button role="tab" id="tab-lifecycle" aria-controls="panel-lifecycle" data-slug="lifecycle" data-src="lifecycle.html">Case lifecycle</button>
+  </nav>
+  <div class="links">
+    <a id="open-alone" href="architecture.html" target="_blank" rel="noopener">Open ↗</a>
+    <a href="/">Routewise app</a>
+  </div>
+</header>
+<main id="panels"></main>
+<script>
+  const tabs = [...document.querySelectorAll('[role="tab"]')]
+  const panels = document.getElementById('panels')
+  const openAlone = document.getElementById('open-alone')
+
+  // One iframe per tab, all loaded up front.
+  const frames = new Map(
+    tabs.map((tab) => {
+      const frame = document.createElement('iframe')
+      frame.id = `panel-${tab.dataset.slug}`
+      frame.src = tab.dataset.src
+      frame.title = tab.textContent
+      frame.setAttribute('role', 'tabpanel')
+      frame.setAttribute('aria-labelledby', tab.id)
+      panels.append(frame)
+      return [tab.dataset.slug, frame]
+    }),
+  )
+
+  function show(slug, { focus = false } = {}) {
+    const current = tabs.find((t) => t.dataset.slug === slug) ?? tabs[0]
+    for (const tab of tabs) {
+      const selected = tab === current
+      tab.setAttribute('aria-selected', String(selected))
+      tab.tabIndex = selected ? 0 : -1
+      frames.get(tab.dataset.slug).classList.toggle('active', selected)
+    }
+    openAlone.href = current.dataset.src
+    document.title = `Routewise · ${current.textContent}`
+    if (location.hash !== `#${current.dataset.slug}`) history.replaceState(null, '', `#${current.dataset.slug}`)
+    if (focus) current.focus()
+  }
+
+  for (const tab of tabs) tab.addEventListener('click', () => show(tab.dataset.slug))
+
+  // Left and right arrows move between tabs while the tab bar has focus.
+  document.querySelector('[role="tablist"]').addEventListener('keydown', (event) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key]
+    if (!step) return
+    const index = tabs.findIndex((t) => t.getAttribute('aria-selected') === 'true')
+    show(tabs[(index + step + tabs.length) % tabs.length].dataset.slug, { focus: true })
+    event.preventDefault()
+  })
+
+  window.addEventListener('hashchange', () => show(location.hash.slice(1)))
+  show(location.hash.slice(1))
+</script>
+</body>
+</html>

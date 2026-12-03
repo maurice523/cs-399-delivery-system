@@ -17,13 +17,13 @@ export const USERS = {
 export const reply = (body, status = 200) => ({ ok: status < 400, status, json: async () => body })
 
 // `handle(method, path, body)` answers every call but /api/auth/me: a reply(...) or undefined for a 404.
-// `server.calls` lists what was sent, with JSON bodies parsed.
+// `server.calls` lists what was sent, with JSON bodies parsed (a FormData upload is passed as it is).
 export function fakeServer(user, handle) {
   const calls = []
   const server = vi.fn(async (url, options = {}) => {
     const path = String(url)
     const method = options.method ?? 'GET'
-    const body = options.body ? JSON.parse(options.body) : undefined
+    const body = typeof options.body === 'string' ? JSON.parse(options.body) : options.body
     calls.push({ method, path, body })
     if (path === '/api/auth/me') return reply(user)
     return (await handle(method, path, body)) ?? reply({ detail: 'Not found' }, 404)

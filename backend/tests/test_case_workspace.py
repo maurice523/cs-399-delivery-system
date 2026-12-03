@@ -139,6 +139,12 @@ def test_customer_service_can_read_and_add_notes(lena, db, fresh):
                                                                      "Customer called: home after 3 PM.")
 
 
+def test_the_recommendation_tells_customer_service_who_takes_an_open_case(lena, dana, fresh):
+    assert page(dana, fresh["id"])["recommendation"]["why"].endswith("Nobody owns it yet: submitting this takes it.")
+    why = page(lena, fresh["id"])["recommendation"]["why"]
+    assert why.endswith("Nobody owns it yet: a dispatcher or manager takes it by logging this step.")
+
+
 @pytest.mark.parametrize(
     "body",
     [

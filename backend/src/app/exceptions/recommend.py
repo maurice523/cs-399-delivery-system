@@ -137,8 +137,12 @@ def logged(case: dict) -> set[str]:
     return set(value.split(",")) if isinstance(value, str) else set(value)
 
 
-def recommend(case: dict, now: datetime) -> dict:
-    """{rule, action, why, customer_update, prefill, alternatives} for this case now."""
+def recommend(case: dict, now: datetime, can_own: bool = True) -> dict:
+    """{rule, action, why, customer_update, prefill, alternatives} for this case now.
+
+    `can_own`: whether the person reading it may own cases (constants.OWNER_ROLES).
+    Only the wording of an open case's `why` depends on it: submitting the first
+    step takes the case for a dispatcher or manager, not for customer service."""
     case_type, status = case["type"], case["status"]
     label = TYPE_LABELS[case_type].lower()
 
@@ -190,7 +194,9 @@ def recommend(case: dict, now: datetime) -> dict:
     first = FIRST[case_type]
     if status == "open":
         first = {**first, "prefill": {**first["prefill"], "status": "in_progress"}}
-        why = f"First step for a {label} case. Nobody owns it yet: submitting this takes it."
+        why = (f"First step for a {label} case. Nobody owns it yet: submitting this takes it." if can_own
+               else f"First step for a {label} case. Nobody owns it yet: a dispatcher or manager takes it"
+                    " by logging this step.")
     else:
         why = f"First step for a {label} case."
     return result(f"{case_type}.first", first, why)

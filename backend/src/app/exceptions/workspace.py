@@ -172,7 +172,7 @@ async def detail(db: Database, exception_id: int, user, now: datetime) -> dict:
             "delivered_at": case["delivered_at"],
             "driver": {"id": case["driver_id"], "name": case["driver_name"]} if case["driver_id"] else None,
         },
-        "recommendation": recommend.recommend(case, now),
+        "recommendation": recommend.recommend(case, now, can_own=user.role in OWNER_ROLES),
         "timeline": entries,
         "other_cases": [c for c in await repo.order_cases(db, case["order_id"]) if c["id"] != exception_id],
         "permissions": permissions(case, user, unanalyzed),

@@ -6,6 +6,7 @@ import Case from './pages/Case.jsx'
 import Dashboard from './pages/Dashboard.jsx'
 import DashboardCases from './pages/DashboardCases.jsx'
 import Driver from './pages/Driver.jsx'
+import Import from './pages/Import.jsx'
 import Login from './pages/Login.jsx'
 import Manager from './pages/Manager.jsx'
 import NewTicket from './pages/NewTicket.jsx'
@@ -91,6 +92,14 @@ export default function App() {
         element={
           <RequireRole roles={['manager']}>
             <DashboardCases />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/import"
+        element={
+          <RequireRole roles={['manager']}>
+            <Import />
           </RequireRole>
         }
       />

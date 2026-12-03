@@ -275,6 +275,16 @@ describe('Dashboard drill-down', () => {
     expect(row.querySelector('.case-link').getAttribute('href')).toBe('/cases/40')
     expect(row.querySelector('.c-status').textContent).toBe('Resolved: delivered late')
     expect(view.link('← Dashboard').getAttribute('href')).toBe('/dashboard?days=30')
+    // a resolved case's age is how long it was open
+    expect(view.qa('.queue th').map((th) => th.textContent)).toContain('Open for')
+  })
+
+  it('heads the age column "Age" when every case is still open', async () => {
+    const open = { ...ROW, status: 'open', outcome: null, resolved_at: null, owner: null }
+    const view = await mountApp('/dashboard/cases?status=unresolved', analyticsServer(USERS.jamal, { rows: [open] }))
+    const headings = view.qa('.queue th').map((th) => th.textContent)
+    expect(headings).toContain('Age')
+    expect(headings).not.toContain('Open for')
   })
 
   it('reads the filter in words when nothing was named, and says when nothing matches', async () => {

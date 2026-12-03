@@ -21,6 +21,7 @@ const NAV = [
   { to: '/queue', label: 'Queue', roles: STAFF_ROLES },
   { to: '/tickets/new', label: 'New ticket', roles: TICKET_ROLES },
   { to: '/dashboard', label: 'Dashboard', roles: ['manager'] },
+  { to: '/import', label: 'Import', roles: ['manager'] },
   { to: '/orders', label: 'Orders', roles: ['manager'] },
 ]
 

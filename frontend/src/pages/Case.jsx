@@ -22,6 +22,7 @@ import { caseStatusText, deadlineInfo, formatStamp, ownerText, scoreBand, segmen
 import { TYPE_LABELS } from '../cases/labels.js'
 import { lastChangeBy } from '../cases/timeline.js'
 import ActionForm from '../components/case/ActionForm.jsx'
+import CustomerUpdate from '../components/case/CustomerUpdate.jsx'
 import Timeline from '../components/case/Timeline.jsx'
 import { FactorChips, SentimentDetail } from '../components/Factors.jsx'
 import TopBar from '../components/TopBar.jsx'
@@ -169,7 +170,7 @@ function WhyThisCase({ data, canAnalyze, onAnalyze, busy }) {
   )
 }
 
-function Recommendation({ rec, onPrefill, permissions }) {
+function Recommendation({ rec, onPrefill, permissions, onDraftUpdate }) {
   // Only offer to fill in what this viewer can log: a note from customer service saying
   // "Replacement requested" would claim an action nobody took.
   const usable = (prefill) => Boolean(prefill) && permissions.action_types.includes(prefill.action_type)
@@ -180,7 +181,16 @@ function Recommendation({ rec, onPrefill, permissions }) {
       <h2 id="rec-heading">Recommended next action</h2>
       <p className="rec-action">{rec.action}</p>
       <p className="muted rec-why">{rec.why}</p>
-      {rec.customer_update && <p className="rec-update">This step includes an update to the customer.</p>}
+      {rec.customer_update && (
+        <div className="rec-update">
+          <p>This step includes an update to the customer.</p>
+          {permissions.can_send_update && (
+            <button type="button" className="btn btn-quiet btn-small" onClick={onDraftUpdate}>
+              Draft the update
+            </button>
+          )}
+        </div>
+      )}
       <p className="muted rec-rule">
         Rule: <code>{rec.rule}</code>
       </p>
@@ -328,6 +338,7 @@ export default function Case() {
   const noticeRef = useRef(null)
   const conflictRef = useRef(null)
   const formHeadingRef = useRef(null)
+  const updateRef = useRef(null)
 
   const canOwn = OWNER_ROLES.includes(user.role)
   useEffect(() => {
@@ -451,6 +462,19 @@ export default function Case() {
     }
   }
 
+  // The customer update card's writes and reloads. A sent update bumps the version like a side
+  // write, so unsaved action-form input that started from the same version moves along with it.
+  function onUpdateCase(fresh, sentVersion) {
+    setWritten(fresh)
+    if (dirty && baseVersion === sentVersion) setBaseVersion(fresh.version)
+  }
+
+  async function reloadCase() {
+    const fresh = await api(path)
+    setWritten(fresh)
+    return fresh
+  }
+
   // Reload after a conflict or a newer version: show the latest case and let the typed input be
   // sent against it. The input stays in the form.
   async function reload() {
@@ -559,7 +583,12 @@ export default function Case() {
             <OtherCases cases={data.other_cases} />
           </div>
           <div className="case-side">
-            <Recommendation rec={data.recommendation} onPrefill={onPrefill} permissions={perms} />
+            <Recommendation
+              rec={data.recommendation}
+              onPrefill={onPrefill}
+              permissions={perms}
+              onDraftUpdate={() => updateRef.current?.start()}
+            />
             {canSubmit && (
               <ActionForm
                 form={filled}
@@ -573,6 +602,9 @@ export default function Case() {
                 onClear={clearForm}
                 headingRef={formHeadingRef}
               />
+            )}
+            {perms.can_send_update && (
+              <CustomerUpdate key={data.id} ref={updateRef} data={data} onCase={onUpdateCase} reloadCase={reloadCase} />
             )}
             <OwnerAndType
               data={data}

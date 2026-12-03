@@ -13,6 +13,7 @@ function Entry({ entry, sentimentEnabled }) {
         <p className="tl-head">
           <span className="tl-title">{entry.title}</span>
           {change && <span className="tl-change"> · {change}</span>}
+          {entry.source === 'message' && <span className="tl-change"> · simulated, not actually delivered</span>}
         </p>
         <p className="tl-meta muted">
           <time dateTime={entry.at}>{formatStamp(entry.at)}</time> · {actorText(entry.actor)}
@@ -22,6 +23,8 @@ function Entry({ entry, sentimentEnabled }) {
         {entry.note &&
           (entry.source === 'ticket' ? (
             <blockquote className="tl-quote">{entry.note}</blockquote>
+          ) : entry.source === 'message' ? (
+            <blockquote className="tl-quote tl-message">{entry.note}</blockquote>
           ) : (
             <p className="tl-note">{entry.note}</p>
           ))}

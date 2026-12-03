@@ -204,9 +204,9 @@ describe('Exception queue', () => {
     expect(view.q('.topbar-role').textContent).toBe('· Customer service')
   })
 
-  it('gives the manager New ticket, Dashboard and Orders next to the queue', async () => {
+  it('gives the manager New ticket, Dashboard, Import and Orders next to the queue', async () => {
     const view = await mount('/queue', { role: 'manager', id: 1, name: 'Jamal', email: 'jamal@demo.test' })
-    expect(view.qa('.topnav a').map((a) => a.textContent)).toEqual(['Queue', 'New ticket', 'Dashboard', 'Orders'])
+    expect(view.qa('.topnav a').map((a) => a.textContent)).toEqual(['Queue', 'New ticket', 'Dashboard', 'Import', 'Orders'])
   })
 
   it('gives customer service the New ticket page, but no dashboard', async () => {

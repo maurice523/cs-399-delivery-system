@@ -85,15 +85,6 @@ async def invalid(request: Request, exc: Invalid):
 
 
 @app.middleware("http")
-async def worker_env(request: Request, call_next):
-    """In the Worker, read settings from its vars and secrets on each request."""
-    env = request.scope.get("env")
-    if env is not None:
-        apply_worker_env(env)
-    return await call_next(request)
-
-
-@app.middleware("http")
 async def intake_cors(request: Request, call_next):
     """Let the store's website (another domain) call the intake endpoint, and nothing else."""
     if not request.url.path.startswith("/api/intake/"):
@@ -112,6 +103,18 @@ async def intake_cors(request: Request, call_next):
         response.headers["Access-Control-Allow-Origin"] = origin
         response.headers["Vary"] = "Origin"
     return response
+
+
+# Registered last so it runs first: a middleware added later wraps the earlier ones. The
+# intake CORS check above answers a preflight itself, so the Worker's settings (such as
+# INTAKE_ALLOWED_ORIGINS) must already be applied when it runs.
+@app.middleware("http")
+async def worker_env(request: Request, call_next):
+    """In the Worker, read settings from its vars and secrets on each request."""
+    env = request.scope.get("env")
+    if env is not None:
+        apply_worker_env(env)
+    return await call_next(request)
 
 
 @app.get("/api/health")

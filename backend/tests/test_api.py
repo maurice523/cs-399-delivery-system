@@ -409,3 +409,28 @@ def test_orders_created_after_reset_empty_are_assigned(client, db):
     assert order["status"] == "assigned"  # all four drivers are free again
     client.post("/api/orders/reset-demo")
     assert live_counts(db) == {"assigned": 12, "pending": 8}
+
+
+def test_worker_settings_reach_the_store_preflight(monkeypatch):
+    """In the Worker, INTAKE_ALLOWED_ORIGINS arrives in the request's env, not os.environ.
+    It must be applied before the CORS check, also on an OPTIONS preflight, which never
+    reaches the app itself (the bug: the live store's preflight got 403)."""
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    monkeypatch.setattr(settings, "intake_allowed_origins", [])
+
+    class WorkerEnv:
+        INTAKE_ALLOWED_ORIGINS = "https://store.example.com"
+
+    async def in_worker(scope, receive, send):
+        if scope["type"] == "http":
+            scope["env"] = WorkerEnv()
+        await app(scope, receive, send)
+
+    with TestClient(in_worker) as worker:
+        preflight = worker.options("/api/intake/orders", headers={
+            "origin": "https://store.example.com", "access-control-request-method": "POST"})
+    assert preflight.status_code == 204
+    assert preflight.headers["access-control-allow-origin"] == "https://store.example.com"

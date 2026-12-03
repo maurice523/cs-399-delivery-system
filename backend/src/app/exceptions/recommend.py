@@ -47,7 +47,7 @@ def resolve(outcome: str, note: str, action_type: str = "note") -> dict:
 
 
 # The plan's first column: what to do first, by type. `customer_update` means the
-# step includes a customer update (the draft and send flow arrives in step 6).
+# step includes a customer update (GET .../draft, then POST .../messages; see messages.py).
 FIRST = {
     "delay": step("Send the customer an updated ETA",
                   prefill("called_customer", "Gave the customer an updated ETA."), customer_update=True),

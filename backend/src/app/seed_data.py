@@ -240,17 +240,6 @@ WORK_NOTES = {
     "note": ["Reviewed the timeline; nothing else needed."],
 }
 
-# A customer update for each case type ({name}, {tracking} and {owner} are filled in).
-MESSAGE_BODIES = {
-    "delay": "Hi {name}, your order {tracking} is running late. We're on it and will send you a new delivery time today. — {owner}, RouteWise Distribution",
-    "failed_attempt": "Hi {name}, we missed you when we tried to deliver {tracking}. We've scheduled another attempt; reply if a different time suits you better. — {owner}, RouteWise Distribution",
-    "wrong_address": "Hi {name}, we couldn't deliver {tracking} to the address on the order. Please confirm the right address and we'll send it out again. — {owner}, RouteWise Distribution",
-    "damaged": "Hi {name}, your order {tracking} was damaged on the way and we're sorry. We've arranged a replacement and will confirm its delivery time. — {owner}, RouteWise Distribution",
-    "refused": "Hi {name}, order {tracking} was refused at delivery. Let us know if that was a mistake and we'll send it again. — {owner}, RouteWise Distribution",
-    "missed_pickup": "Hi {name}, the carrier missed the pickup for {tracking}. It's booked for the next run and we'll confirm the new delivery time. — {owner}, RouteWise Distribution",
-    "other": "Hi {name}, there's a problem with the delivery of {tracking}. We're looking into it and will update you shortly. — {owner}, RouteWise Distribution",
-}
-
 # --- The cases open right now ---------------------------------------------------
 #
 # Hand-written so the queue looks real on first load: a spread of types, owners,

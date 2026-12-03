@@ -268,7 +268,7 @@ class RecommendationOut(BaseModel):
     rule: str  # e.g. "failed_attempt.first", "damaged.waiting_on_customer_over_4h", "delivered", "resolved"
     action: str
     why: str
-    customer_update: bool  # the step includes sending the customer an update (draft/send arrive in step 6)
+    customer_update: bool  # the step includes a customer update: GET .../draft, then POST .../messages
     prefill: ActionPrefillOut | None  # None: nothing to submit (resolved, or waiting for something)
     alternatives: list[AlternativeOut]
 
@@ -353,6 +353,7 @@ class CasePermissionsOut(BaseModel):
     action_types: list[WorkAction]
     outcomes: list[Outcome]  # valid outcomes for resolving now (only the closing ones while the order is under review)
     can_analyze: bool  # POST .../analyze: sentiment is on and some words aren't analyzed (failed, or never sent)
+    can_send_update: bool  # GET .../draft and POST .../messages (customer updates)
 
 
 class CaseSentimentOut(BaseModel):

@@ -9,6 +9,7 @@ from app.db import ConflictError, DatabaseConflict, local_db
 from app.exceptions.workspace import Forbidden, Invalid, VersionConflict
 from app.exceptions.analysis import SentimentOff
 from app.routers import analytics, auth, driver, exceptions, imports, intake, manager, staff, tickets
+from app.routers import messages as message_routes
 from app.services import NotFoundError
 
 log = logging.getLogger("uvicorn.error")
@@ -41,6 +42,7 @@ app.include_router(intake.router)
 app.include_router(manager.router)
 app.include_router(driver.router)
 app.include_router(exceptions.router)
+app.include_router(message_routes.router)  # .../{id}/draft and .../{id}/messages
 app.include_router(staff.router)
 app.include_router(tickets.router)
 app.include_router(analytics.router)

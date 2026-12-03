@@ -60,23 +60,25 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 
+html { background-color: var(--paper); }
 body {
   margin: 0;
   min-height: 100vh;
-  /* A warm layered backdrop gives the glass something to blur. */
-  background-color: var(--paper);
+  /* The warm backdrop lives on body::before, so the glass has something to blur. */
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 1rem;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+body::before {
+  content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background-image:
     radial-gradient(52rem 38rem at 8% -8%, light-dark(#f1e6d2, #2a3a31), transparent 62%),
     radial-gradient(46rem 36rem at 96% 2%, light-dark(#b9d1c0, #1f3a35), transparent 58%),
     radial-gradient(44rem 34rem at 78% 108%, light-dark(#e6c9a3, #3a2d1d), transparent 62%),
     radial-gradient(38rem 30rem at -6% 92%, light-dark(#c1d2bd, #232f2a), transparent 62%),
     linear-gradient(165deg, light-dark(#ded6c7, #171c1a), light-dark(#cfc6b4, #121615));
-  background-attachment: fixed;
-  color: var(--ink);
-  font-family: var(--font);
-  font-size: 1rem;
-  line-height: 1.45;
-  -webkit-font-smoothing: antialiased;
 }
 
 h1, h2 {
@@ -498,8 +500,8 @@ fieldset[aria-invalid='true'] .radio { border-color: var(--under-review); }
 .action-card .form-hint { margin: -0.3rem 0 0.75rem; }
 .inline-form { display: grid; gap: 0.3rem; }
 .inline-form + .inline-form { margin-top: 0.9rem; padding-top: 0.9rem; border-top: 1px solid var(--line); }
-.inline-row { display: flex; gap: 0.5rem; }
-.inline-row select { flex: 1; min-width: 0; }
+.inline-row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.inline-row select { flex: 1 1 10rem; min-width: 0; }
 .other-cases { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
 
 /* Customer update: draft, edit, mark as sent (simulated). */

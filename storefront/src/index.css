@@ -21,16 +21,18 @@
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
 *, *::before, *::after { box-sizing: border-box; }
+html { background-color: var(--bg); }
 body {
   margin: 0; min-height: 100vh; color: var(--ink); line-height: 1.45; -webkit-font-smoothing: antialiased;
-  background-color: var(--bg);
+}
+body::before {
+  content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background-image:
     radial-gradient(52rem 38rem at 8% -8%, light-dark(#f1e6d2, #2a3a31), transparent 62%),
     radial-gradient(46rem 36rem at 96% 2%, light-dark(#b9d1c0, #1f3a35), transparent 58%),
     radial-gradient(44rem 34rem at 78% 108%, light-dark(#e6c9a3, #3a2d1d), transparent 62%),
     radial-gradient(38rem 30rem at -6% 92%, light-dark(#c1d2bd, #232f2a), transparent 62%),
     linear-gradient(165deg, light-dark(#ded6c7, #171c1a), light-dark(#cfc6b4, #121615));
-  background-attachment: fixed;
 }
 /* The whole page content is one frosted sheet on the warm backdrop. */
 .shell {

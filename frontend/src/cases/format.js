@@ -3,6 +3,18 @@
 
 import { CASE_STATUS_LABELS, OUTCOME_LABELS, SEGMENT_LABELS, TYPE_LABELS, WAITING_ON_LABELS } from './labels.js'
 
+// '3:42:10 PM': when a polled page last heard from the server.
+export function updatedAt(iso) {
+  return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })
+}
+
+// 'Dec 2, 3:42 PM', always with the date (a timeline spans days).
+export function formatStamp(iso) {
+  if (!iso) return ''
+  const date = new Date(iso)
+  return `${date.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+}
+
 export const VIEWS = [
   { key: 'mine', label: 'Mine', empty: 'You own no open cases. Take one from Unassigned.' },
   { key: 'unassigned', label: 'Unassigned', empty: 'Every open case has an owner.' },

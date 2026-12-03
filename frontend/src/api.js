@@ -2,10 +2,14 @@
 // Set VITE_API_BASE_URL only if the API lives on another domain.
 const BASE = import.meta.env.VITE_API_BASE_URL || ''
 
+// `code` and `body` carry what the backend added to an error: e.g. a 409 on a case write has
+// code "version_conflict" and body.conflict (who changed the case, and when).
 export class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, body = null) {
     super(message)
     this.status = status
+    this.code = body?.code ?? null
+    this.body = body
   }
 }
 
@@ -35,6 +39,6 @@ export async function api(path, { method = 'GET', body } = {}) {
   } catch {
     // no body
   }
-  if (!response.ok) throw new ApiError(response.status, messageFrom(data, response.status))
+  if (!response.ok) throw new ApiError(response.status, messageFrom(data, response.status), data)
   return data
 }

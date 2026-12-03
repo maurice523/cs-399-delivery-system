@@ -47,3 +47,41 @@ export const DRIVER_REASONS = [
 export function driverReasonLabel(code) {
   return DRIVER_REASONS.find((r) => r.code === code)?.label ?? null
 }
+
+// The work actions a person logs from the case page (constants.WORK_ACTIONS), as the form offers them.
+export const ACTION_LABELS = {
+  called_customer: 'Called the customer',
+  contacted_carrier: 'Contacted the carrier',
+  contacted_driver: 'Contacted the driver',
+  scheduled_redelivery: 'Scheduled a redelivery',
+  requested_reship: 'Requested a reship',
+  confirmed_address: 'Confirmed the address',
+  issued_credit: 'Issued a credit',
+  note: 'Note only',
+}
+
+// What a customer-service ticket is about (schemas.TicketCategory); each is the case type it opens.
+export const TICKET_CATEGORIES = ['delay', 'failed_attempt', 'wrong_address', 'damaged', 'other']
+
+// Where a timeline entry came from (TimelineEntryOut.source), in words.
+export const TIMELINE_SOURCE_LABELS = {
+  event: 'Shipment event',
+  ticket: 'Customer ticket',
+  action: 'Case history',
+  message: 'Customer update',
+}
+
+// Which system reported a shipment event (TimelineEntryOut.origin).
+export const ORIGIN_LABELS = {
+  driver_app: 'Driver app',
+  store: 'Store website',
+  carrier_portal: 'Carrier portal',
+  cs_ticket: 'Customer service',
+  system: 'Automatic',
+}
+
+export const STAFF_ROLE_LABELS = {
+  manager: 'Manager',
+  dispatcher: 'Dispatcher',
+  customer_service: 'Customer service',
+}

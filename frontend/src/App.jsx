@@ -3,11 +3,14 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { useAuth } from './auth.jsx'
 import TopBar from './components/TopBar.jsx'
 import Case from './pages/Case.jsx'
+import Dashboard from './pages/Dashboard.jsx'
+import DashboardCases from './pages/DashboardCases.jsx'
 import Driver from './pages/Driver.jsx'
 import Login from './pages/Login.jsx'
 import Manager from './pages/Manager.jsx'
+import NewTicket from './pages/NewTicket.jsx'
 import Queue from './pages/Queue.jsx'
-import { homePath, STAFF_ROLES } from './roles.js'
+import { homePath, STAFF_ROLES, TICKET_ROLES } from './roles.js'
 
 // The voice lab only exists in development: in a production build this is null and the page's code is left out.
 const VoiceLab = import.meta.env.DEV ? lazy(() => import('./pages/VoiceLab.jsx')) : null
@@ -64,6 +67,30 @@ export default function App() {
         element={
           <RequireRole roles={STAFF_ROLES}>
             <Case />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/tickets/new"
+        element={
+          <RequireRole roles={TICKET_ROLES}>
+            <NewTicket />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/dashboard"
+        element={
+          <RequireRole roles={['manager']}>
+            <Dashboard />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/dashboard/cases"
+        element={
+          <RequireRole roles={['manager']}>
+            <DashboardCases />
           </RequireRole>
         }
       />

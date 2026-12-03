@@ -28,9 +28,16 @@ export function Pips({ max, assigned = 0, out = 0 }) {
   )
 }
 
-export function Banner({ kind = 'error', children }) {
+// kind: error | ok | warn | info. Pass `ref` with focusable to move focus to it (e.g. a conflict).
+export function Banner({ kind = 'error', children, ref, focusable = false }) {
   return (
-    <div className="banner" data-kind={kind} role={kind === 'error' ? 'alert' : 'status'}>
+    <div
+      className="banner"
+      data-kind={kind}
+      role={kind === 'error' || kind === 'warn' ? 'alert' : 'status'}
+      ref={ref}
+      tabIndex={focusable ? -1 : undefined}
+    >
       {children}
     </div>
   )

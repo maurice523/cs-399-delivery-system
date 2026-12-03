@@ -37,6 +37,7 @@ const ROWS = [
     outcome: null,
     version: 2,
     score: 84,
+    next_action: { rule: 'damaged.first', action: 'Request a reship, and send an apology update' },
     factors: [],
     chips: [factor('deadline', 'Overdue', 30, 30), factor('segment', 'Key account', 15, 15), angry],
   },
@@ -66,6 +67,16 @@ const ROWS = [
   },
 ]
 
+// Resolved cases keep their last next_action in the API, but the queue doesn't show it.
+const RESOLVED = {
+  ...ROWS[0],
+  id: 70,
+  status: 'resolved',
+  outcome: 'reshipped',
+  resolved_at: '2026-12-01T19:00:00Z',
+  next_action: { rule: 'resolved', action: 'Nothing to do: resolved (reshipped)' },
+}
+
 const COUNTS = { mine: 1, unassigned: 1, all_open: 2, waiting: 1, resolved_today: 3 }
 
 function fakeServer(user) {
@@ -75,7 +86,7 @@ function fakeServer(user) {
     if (path === '/api/auth/me') body = user
     else if (path.startsWith('/api/exceptions')) {
       const view = new URL(path, 'http://x').searchParams.get('view')
-      const rows = view === 'mine' ? ROWS.filter((r) => r.owner?.id === user.id) : ROWS
+      const rows = view === 'mine' ? ROWS.filter((r) => r.owner?.id === user.id) : view === 'resolved_today' ? [RESOLVED] : ROWS
       body = { view, generated_at: '2026-12-01T20:00:00Z', counts: COUNTS, rows }
     } else return { ok: false, status: 404, json: async () => ({ detail: 'Not found' }) }
     return { ok: true, status: 200, json: async () => body }
@@ -193,8 +204,30 @@ describe('Exception queue', () => {
     expect(view.q('.topbar-role').textContent).toBe('· Customer service')
   })
 
-  it('gives the manager an Orders tab next to the queue', async () => {
+  it('gives the manager New ticket, Dashboard and Orders next to the queue', async () => {
     const view = await mount('/queue', { role: 'manager', id: 1, name: 'Jamal', email: 'jamal@demo.test' })
-    expect(view.qa('.topnav a').map((a) => a.textContent)).toEqual(['Queue', 'Orders'])
+    expect(view.qa('.topnav a').map((a) => a.textContent)).toEqual(['Queue', 'New ticket', 'Dashboard', 'Orders'])
+  })
+
+  it('gives customer service the New ticket page, but no dashboard', async () => {
+    const view = await mount('/queue', lena)
+    expect(view.qa('.topnav a').map((a) => a.textContent)).toEqual(['Queue', 'New ticket'])
+  })
+
+  it('shows the next recommended step on open rows, and a dash on resolved ones', async () => {
+    const view = await mount('/queue', dana)
+    const [first, second] = view.qa('tr.case-row')
+    expect(view.qa('thead th').map((th) => th.textContent)).toContain('Next step')
+    const next = first.querySelector('.c-next .next-action')
+    expect(next.textContent).toBe('Request a reship, and send an apology update')
+    expect(next.getAttribute('title')).toBe('Rule: damaged.first')
+    expect(second.querySelector('.c-next').textContent).toBe('–') // no next_action
+  })
+
+  it('shows no next step on a resolved case', async () => {
+    const view = await mount('/queue?view=resolved_today', dana)
+    const row = view.q('tr.case-row')
+    expect(row.querySelector('.c-status').textContent).toBe('Resolved: reshipped')
+    expect(row.querySelector('.c-next').textContent).toBe('–')
   })
 })

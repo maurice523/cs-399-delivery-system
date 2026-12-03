@@ -25,6 +25,7 @@ const PERMISSIONS = {
     action_types: ALL_ACTIONS,
     outcomes: ALL_OUTCOMES,
     can_analyze: false,
+    can_send_update: true,
   },
   customer_service: {
     can_assign: false,
@@ -35,6 +36,7 @@ const PERMISSIONS = {
     action_types: ['note'],
     outcomes: [],
     can_analyze: false,
+    can_send_update: true,
   },
   manager_resolved: {
     can_assign: false,
@@ -45,6 +47,7 @@ const PERMISSIONS = {
     action_types: ['note'],
     outcomes: [],
     can_analyze: false,
+    can_send_update: true,
   },
 }
 
@@ -184,6 +187,19 @@ const CONFLICT = {
   },
 }
 
+// GET .../draft: the template filled in from the case as it is now.
+function draftFor(current) {
+  return {
+    exception_id: current.id,
+    version: current.version,
+    template_key: `${current.type}.${current.status}`,
+    body: `Hello ${current.customer.name} team, your order ${current.tracking_number} (version ${current.version}). — Dana, RouteWise Distribution`,
+    fields: {},
+    max_length: 1000,
+    generated_at: current.generated_at,
+  }
+}
+
 // A backend holding one case. `onAction(body, current)` may return a reply to override the default
 // (apply the write: resolve, wait, reopen or just log, bumping the version).
 function caseServer(user, initial, { onAction } = {}) {
@@ -206,6 +222,23 @@ function caseServer(user, initial, { onAction } = {}) {
         generated_at: '2026-12-03T18:01:00Z',
       }
       return reply(state.case)
+    }
+    if (method === 'GET' && path === `/api/exceptions/${state.case.id}/draft`) {
+      return reply(draftFor(state.case))
+    }
+    if (method === 'POST' && path === `/api/exceptions/${state.case.id}/messages`) {
+      if (body.version !== state.case.version) return reply(CONFLICT, 409)
+      const message = { id: 7, exception_id: state.case.id, body: body.body, created_at: '2026-12-03T18:02:00Z', staff: { id: user.id, name: user.name } }
+      state.case = {
+        ...state.case,
+        version: state.case.version + 1,
+        timeline: [
+          ...state.case.timeline,
+          entry('message:7', '2026-12-03T18:02:00Z', 'message', 'Customer update sent', { actor: actor('staff', user.name, user.role), note: body.body }),
+        ],
+        generated_at: '2026-12-03T18:02:00Z',
+      }
+      return reply({ message, case: state.case }, 201)
     }
     if (method === 'POST' && path === `/api/exceptions/${state.case.id}/assign`) {
       if (body.version !== state.case.version) return reply(CONFLICT, 409)
@@ -518,5 +551,148 @@ describe('Case page', () => {
   it('says so when the case does not exist', async () => {
     const view = await mountApp('/cases/999', caseServer(USERS.dana, damagedCase()))
     expect(view.banners()).toEqual(['error: Not found'])
+  })
+})
+
+describe('Customer update', () => {
+  const card = (view) => view.q('.update-card')
+  const bodyField = (view) => view.q('#update-body')
+  const sendForm = (view) => view.q('.update-form')
+
+  it('drafts, edits and logs an update as sent, saying nothing actually goes out', async () => {
+    const server = caseServer(USERS.dana, damagedCase())
+    const view = await mountApp('/cases/83', server)
+    expect(card(view).textContent).toContain('nothing is actually emailed or texted')
+    expect(view.text('.update-sim')).toBe('Simulated')
+
+    await view.click(view.button('Draft an update'))
+    expect(server.sent('GET', '/api/exceptions/83/draft')).toHaveLength(1)
+    expect(bodyField(view).value).toBe(
+      'Hello Lehigh Valley Medical Supply team, your order TRK-3FF5TM (version 3). — Dana, RouteWise Distribution',
+    )
+    expect(document.activeElement).toBe(bodyField(view))
+    expect(view.text('.update-meta')).toMatch(/Template: Damaged, in progress · from version 3$/)
+
+    await fill(bodyField(view), 'Hello Lehigh Valley Medical Supply team, a replacement is on its way.  ')
+    expect(view.text('label[for="update-body"]')).toBe('Message to Lehigh Valley Medical Supply (edited)')
+    await submit(sendForm(view))
+
+    expect(server.sent('POST', '/api/exceptions/83/messages').map((c) => c.body)).toEqual([
+      { body: 'Hello Lehigh Valley Medical Supply team, a replacement is on its way.', version: 3 },
+    ])
+    expect(view.banners()).toEqual(['ok: Update logged as sent. It is on the timeline. Nothing was emailed or texted: sending is simulated.'])
+    expect(view.text('.queue-updated')).toMatch(/^Version 4/)
+    expect(bodyField(view)).toBeNull()
+    expect(view.button('Draft an update')).not.toBeNull()
+
+    // the timeline shows the update as a message, marked as simulated
+    const last = view.qa('.tl-entry').at(-1)
+    expect(last.dataset.source).toBe('message')
+    expect(last.querySelector('.tl-head').textContent).toBe('Customer update sent · simulated, not actually delivered')
+    expect(last.querySelector('.tl-message').textContent).toBe('Hello Lehigh Valley Medical Supply team, a replacement is on its way.')
+    expect(last.querySelector('.tl-meta').textContent).toMatch(/Dana Whitfield · Dispatcher · Customer update$/)
+  })
+
+  it('refuses an empty update without sending it', async () => {
+    const server = caseServer(USERS.dana, damagedCase())
+    const view = await mountApp('/cases/83', server)
+    await view.click(view.button('Draft an update'))
+    await fill(bodyField(view), '   ')
+    await submit(sendForm(view))
+    expect(view.text('#update-body-error')).toBe('Write the update, or get a new draft.')
+    expect(bodyField(view).getAttribute('aria-invalid')).toBe('true')
+    expect(server.sent('POST', '/api/exceptions/83/messages')).toHaveLength(0)
+  })
+
+  it('on a 409 keeps the text, and sends it against the latest version after Keep my text', async () => {
+    const server = caseServer(USERS.dana, damagedCase())
+    const view = await mountApp('/cases/83', server)
+    await view.click(view.button('Draft an update'))
+    await fill(bodyField(view), 'My careful wording.')
+
+    server.state.case = { ...server.state.case, version: 4, generated_at: '2026-12-03T18:00:20Z' }
+    await submit(sendForm(view))
+    expect(view.banners()).toEqual([
+      'warn: Not sent. Marcus Lee updated this case 12s ago. Reload to see it. Your text is kept. Get a new draft so the update matches the case, or keep your text and check it.Get a new draftKeep my text',
+    ])
+    expect(bodyField(view).value).toBe('My careful wording.')
+
+    await view.click(view.button('Keep my text'))
+    expect(view.banners()).toEqual([
+      'info: Your text is kept and will be sent against version 4. Check it still matches the case, then mark it as sent.',
+    ])
+    expect(view.text('.update-meta')).toMatch(/from version 4$/)
+    await submit(sendForm(view))
+    expect(server.sent('POST', '/api/exceptions/83/messages').map((c) => c.body)).toEqual([
+      { body: 'My careful wording.', version: 3 },
+      { body: 'My careful wording.', version: 4 },
+    ])
+    expect(view.banners()[0]).toMatch(/^ok: Update logged as sent/)
+  })
+
+  it('on a 409 can start again from a new draft', async () => {
+    const server = caseServer(USERS.dana, damagedCase())
+    const view = await mountApp('/cases/83', server)
+    await view.click(view.button('Draft an update'))
+    server.state.case = { ...server.state.case, version: 4, status: 'waiting', waiting_on: 'customer' }
+    await submit(sendForm(view))
+    await view.click(view.button('Get a new draft'))
+    expect(bodyField(view).value).toMatch(/\(version 4\)/)
+    expect(view.text('.update-meta')).toMatch(/Template: Damaged, waiting · from version 4$/)
+    expect(view.banners()).toEqual(['info: New draft from version 4.'])
+  })
+
+  it('says when the case changes under an open draft', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval'] })
+    const server = caseServer(USERS.dana, damagedCase())
+    const view = await mountApp('/cases/83', server)
+    await view.click(view.button('Draft an update'))
+    server.state.case = {
+      ...server.state.case,
+      version: 4,
+      generated_at: '2026-12-03T18:00:03Z',
+      timeline: [...server.state.case.timeline, entry('action:9', '2026-12-03T18:00:02Z', 'action', 'Resolved', { actor: actor('staff', 'Marcus Lee', 'dispatcher') })],
+    }
+    await act(async () => vi.advanceTimersByTime(3000))
+    await settle()
+    expect(view.banners()).toEqual([
+      'info: Marcus Lee changed this case after the draft was made (version 3 → 4), so the draft may no longer match it.Get a new draftKeep my text',
+    ])
+  })
+
+  it('moves unsaved action-form input along when the update is sent from the same version', async () => {
+    const server = caseServer(USERS.dana, damagedCase())
+    const view = await mountApp('/cases/83', server)
+    await fill(view.q('#action-note'), 'Half-written note')
+    await view.click(view.button('Draft an update'))
+    await submit(sendForm(view))
+    expect(view.banners()).not.toContainEqual(expect.stringMatching(/while you were typing/))
+    await fill(view.q('#action-type'), 'note')
+    await submit(form(view))
+    expect(server.sent('POST', '/api/exceptions/83/actions')[0].body).toMatchObject({ note: 'Half-written note', version: 4 })
+  })
+
+  it("starts a draft from the recommendation's customer-update step", async () => {
+    const rec = { ...damagedCase().recommendation, customer_update: true }
+    const server = caseServer(USERS.dana, damagedCase({ recommendation: rec }))
+    const view = await mountApp('/cases/83', server)
+    expect(view.text('.rec-update p')).toBe('This step includes an update to the customer.')
+    await view.click(view.button('Draft the update'))
+    expect(server.sent('GET', '/api/exceptions/83/draft')).toHaveLength(1)
+    expect(document.activeElement).toBe(bodyField(view))
+  })
+
+  it('is open to customer service too', async () => {
+    const server = caseServer(USERS.lena, damagedCase({ permissions: PERMISSIONS.customer_service }))
+    const view = await mountApp('/cases/83', server)
+    await view.click(view.button('Draft an update'))
+    await submit(sendForm(view))
+    expect(server.sent('POST', '/api/exceptions/83/messages')).toHaveLength(1)
+  })
+
+  it('is hidden without permission', async () => {
+    const perms = { ...PERMISSIONS.dispatcher, can_send_update: false }
+    const view = await mountApp('/cases/83', caseServer(USERS.dana, damagedCase({ permissions: perms })))
+    expect(card(view)).toBeNull()
   })
 })

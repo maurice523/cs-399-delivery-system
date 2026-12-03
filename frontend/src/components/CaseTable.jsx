@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { caseStatusText, deadlineInfo, formatDuration, ownerText, scoreBand, segmentLabel, typeLabel } from '../cases/format.js'
+import { ageHeaderFor, caseStatusText, deadlineInfo, formatDuration, ownerText, scoreBand, segmentLabel, typeLabel } from '../cases/format.js'
 import { FactorChips, SentimentDetail } from './Factors.jsx'
 import { StatusTag, formatWhen } from './ui.jsx'
 
@@ -85,9 +85,10 @@ function CaseRow({ row, nowMs, openKey, onToggle }) {
 
 /**
  * Cases as queue rows (QueueRowOut): the queue's tabs and the dashboard's drill-down both use it.
- * `nowMs` is the server's generated_at, so deadlines agree with the scores.
+ * `nowMs` is the server's generated_at, so deadlines agree with the scores. The age column says
+ * "Open for" as soon as a resolved row is in it, unless `ageHeader` names it.
  */
-export default function CaseTable({ rows, nowMs, caption, ageHeader = 'Age' }) {
+export default function CaseTable({ rows, nowMs, caption, ageHeader = ageHeaderFor(rows) }) {
   const [open, setOpen] = useState(null) // { id, key }: the sentiment chip whose words are showing
   return (
     <div className="queue-wrap">

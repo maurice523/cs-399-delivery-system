@@ -21,14 +21,21 @@ function messageFrom(data, status) {
   return 'Something went wrong. Try again.'
 }
 
+// The full address of an API path, for a plain link (e.g. a file to download).
+export function apiUrl(path) {
+  return BASE + path
+}
+
+// `body` is sent as JSON, except a FormData (a file upload), which the browser encodes itself.
 export async function api(path, { method = 'GET', body } = {}) {
+  const isForm = typeof FormData !== 'undefined' && body instanceof FormData
   let response
   try {
     response = await fetch(BASE + path, {
       method,
       credentials: BASE ? 'include' : 'same-origin',
-      headers: body ? { 'content-type': 'application/json' } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
+      headers: body && !isForm ? { 'content-type': 'application/json' } : undefined,
+      body: body ? (isForm ? body : JSON.stringify(body)) : undefined,
     })
   } catch {
     throw new ApiError(0, "Can't reach the server. Check your connection.")

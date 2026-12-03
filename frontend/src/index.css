@@ -424,7 +424,7 @@ fieldset[aria-invalid='true'] .radio { border-color: var(--under-review); }
 .rec-card { border-left: 4px solid var(--ink); }
 .rec-action { font-weight: 700; font-size: 1.05rem; }
 .rec-why { margin: 0.25rem 0 0.4rem; font-size: 0.93rem; }
-.rec-update { font-size: 0.9rem; margin-bottom: 0.3rem; }
+.rec-update { font-size: 0.9rem; margin-bottom: 0.4rem; display: flex; align-items: center; justify-content: space-between; gap: 0.4rem 0.75rem; flex-wrap: wrap; }
 .rec-rule { font-size: 0.8rem; margin-bottom: 0.6rem; }
 .rec-rule code { font-size: 0.85em; }
 .rec-alts { margin-top: 0.75rem; }
@@ -438,6 +438,19 @@ fieldset[aria-invalid='true'] .radio { border-color: var(--under-review); }
 .inline-row { display: flex; gap: 0.5rem; }
 .inline-row select { flex: 1; min-width: 0; }
 .other-cases { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+
+/* Customer update: draft, edit, mark as sent (simulated). */
+.update-card { border-left: 4px solid var(--completed); }
+.update-sim {
+  font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+  padding: 0.05rem 0.5rem; border-radius: 999px; background: var(--completed-tint); color: var(--completed);
+}
+.update-lede { margin: -0.2rem 0 0.75rem; }
+.update-card .notice-slot .banner { margin: 0 0 0.75rem; }
+.update-card .banner p + .update-choices { margin-top: 0.5rem; }
+.update-form .field { margin-bottom: 0.6rem; }
+.update-form textarea { line-height: 1.45; }
+.update-meta { overflow-wrap: anywhere; }
 
 /* Timeline: a dot per entry, coloured by source; the source is also written out. */
 .timeline { list-style: none; margin: 0; padding: 0; }
@@ -455,6 +468,7 @@ fieldset[aria-invalid='true'] .radio { border-color: var(--under-review); }
 .tl-meta { font-size: 0.83rem; }
 .tl-note { margin-top: 0.15rem; font-size: 0.95rem; }
 .tl-quote { margin: 0.3rem 0 0; padding: 0.4rem 0.7rem; border-left: 3px solid var(--line); background: var(--paper); font-size: 0.95rem; }
+.tl-message { white-space: pre-wrap; border-left-color: var(--completed); background: var(--completed-tint); color: var(--ink); }
 .tl-tone { font-size: 0.85rem; margin-top: 0.25rem; }
 .tl-tone[data-analyzed='false'] { color: var(--ink-soft); }
 
@@ -591,7 +605,55 @@ a.heat-cell:hover { box-shadow: inset 0 0 0 2px var(--ink); }
 .viz-tip-line { opacity: 0.85; }
 .drill-filter { margin-top: 0.3rem; }
 
-/* Four links in the top bar on a phone: let them scroll sideways instead of squashing. */
+/* --- Import --- */
+.import-page { max-width: 68rem; display: grid; gap: 1rem; }
+.import-page > h1 { margin-bottom: -0.65rem; }
+.drop-zone {
+  display: grid; gap: 0.2rem; justify-items: center; text-align: center; cursor: pointer;
+  padding: 1.4rem 1rem; border: 2px dashed var(--line); border-radius: var(--radius); background: var(--paper);
+}
+.drop-zone:hover, .drop-zone[data-dragging='true'] { border-color: var(--assigned); background: var(--assigned-tint); }
+.drop-zone:has(input:focus-visible) { outline: 3px solid var(--assigned); outline-offset: 2px; }
+.drop-title { font-weight: 700; overflow-wrap: anywhere; }
+.drop-sub { font-weight: 400; font-size: 0.9rem; }
+.drop-input { font-size: 0.9rem; margin-top: 0.4rem; max-width: 100%; border: 0; background: none; min-height: 0; padding: 0; }
+.import-upload .notice-slot .banner { margin: 0.75rem 0 0; }
+.import-actions { margin-top: 0.75rem; }
+.import-samples { margin-top: 0.9rem; font-size: 0.93rem; }
+.import-columns { margin-top: 0.75rem; font-size: 0.93rem; }
+.import-columns summary { cursor: pointer; font-weight: 600; }
+.import-columns > p { margin: 0.4rem 0 0.5rem; }
+.import-columns dl { margin: 0; display: grid; gap: 0.35rem; }
+.import-columns dl div { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr); gap: 0.75rem; }
+.import-columns dd { margin: 0; }
+@media (max-width: 36rem) { .import-columns dl div { grid-template-columns: 1fr; gap: 0; } }
+.import-example { margin: 0.6rem 0 0; padding: 0.6rem 0.75rem; overflow-x: auto; background: var(--paper); border-radius: var(--radius); font-size: 0.8rem; }
+.import-headline { font-weight: 600; font-size: 1.05rem; }
+.import-counts {
+  margin: 0.75rem 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 0.5rem;
+}
+.import-counts div { padding: 0.5rem 0.7rem; border: 1px solid var(--line); border-radius: var(--radius); }
+.import-counts dt { font-size: 0.8rem; font-weight: 600; color: var(--ink-soft); }
+.import-counts dd { margin: 0; font-size: 1.5rem; font-weight: 700; font-stretch: 85%; font-variant-numeric: tabular-nums; }
+.import-counts div[data-zero='true'] dd { color: var(--ink-soft); font-weight: 500; }
+.import-counts div[data-key='rejected']:not([data-zero]) { border-color: var(--under-review); }
+.import-counts div[data-key='rejected']:not([data-zero]) dd { color: var(--under-review); }
+.import-sentiment { margin-top: 0.6rem; font-size: 0.92rem; }
+.import-block { margin-top: 1.1rem; }
+.import-block > h3 { margin-bottom: 0.4rem; }
+.import-block > .form-hint { margin-bottom: 0.5rem; }
+.import-cases { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.45rem; }
+.import-cases li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem 0.75rem; }
+.import-code { font-weight: 600; white-space: nowrap; }
+.import-errors td:first-child { width: 3.5rem; }
+.import-errors th { white-space: nowrap; }
+.import-history tbody th { font-weight: 500; }
+.import-history tr[aria-current='true'] { background: var(--assigned-tint); }
+.import-history td[data-bad='true'] { color: var(--under-review); font-weight: 600; }
+.import-file-link { font-weight: 600; overflow-wrap: anywhere; }
+.nowrap { white-space: nowrap; }
+
+/* The manager's five links in the top bar on a phone: let them scroll sideways instead of squashing. */
 @media (max-width: 40rem) {
   .topbar-inner { flex-wrap: wrap; }
   .topnav { order: 3; width: 100%; overflow-x: auto; }

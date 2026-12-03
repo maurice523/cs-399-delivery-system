@@ -96,6 +96,12 @@ export function caseStatusText(row) {
   return CASE_STATUS_LABELS[row.status] ?? row.status
 }
 
+// The age column's heading. A resolved row's age is how long the case was open, so any table with
+// one says "Open for" (an open case's age is how long it has been open, so that fits it too).
+export function ageHeaderFor(rows) {
+  return rows?.some((row) => row.status === 'resolved') ? 'Open for' : 'Age'
+}
+
 export function ownerText(row) {
   return row.owner?.name ?? 'Unassigned'
 }

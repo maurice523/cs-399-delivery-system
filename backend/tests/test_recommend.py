@@ -76,6 +76,16 @@ def test_an_open_case_gets_the_first_step_and_is_taken_by_submitting_it(case_typ
 
 
 @pytest.mark.parametrize("case_type", TYPES)
+def test_customer_service_is_not_told_that_submitting_takes_the_case(case_type):
+    # they can't own cases, so their note wouldn't take it; the step itself is the same
+    advice = recommend.recommend(case(case_type, "open"), NOW, can_own=False)
+    owner = recommend.recommend(case(case_type, "open"), NOW)
+    assert "submitting this takes it" not in advice["why"]
+    assert "a dispatcher or manager takes it" in advice["why"]
+    assert {**advice, "why": None} == {**owner, "why": None}
+
+
+@pytest.mark.parametrize("case_type", TYPES)
 def test_in_progress_gets_the_first_step_without_a_status_change(case_type):
     advice = recommend.recommend(case(case_type, "in_progress"), NOW)
     assert advice["rule"] == f"{case_type}.first"

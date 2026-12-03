@@ -72,7 +72,6 @@ export default function Queue() {
               rows={rows}
               nowMs={nowMs}
               caption={`${current.label} cases. Each score out of 100 is explained by its top factors.`}
-              ageHeader={view === 'resolved_today' ? 'Open for' : 'Age'}
             />
           </>
         )}

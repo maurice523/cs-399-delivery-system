@@ -40,13 +40,13 @@ describe('navFor', () => {
   const labels = (role) => navFor(role).map((item) => item.label)
 
   it('gives each role its pages, in order', () => {
-    expect(labels('manager')).toEqual(['Queue', 'New ticket', 'Dashboard', 'Orders'])
+    expect(labels('manager')).toEqual(['Queue', 'New ticket', 'Dashboard', 'Import', 'Orders'])
     expect(labels('dispatcher')).toEqual(['Queue'])
     expect(labels('customer_service')).toEqual(['Queue', 'New ticket'])
     expect(labels('driver')).toEqual([])
   })
 
   it('links each page by its path', () => {
-    expect(navFor('manager').map((item) => item.to)).toEqual(['/queue', '/tickets/new', '/dashboard', '/orders'])
+    expect(navFor('manager').map((item) => item.to)).toEqual(['/queue', '/tickets/new', '/dashboard', '/import', '/orders'])
   })
 })

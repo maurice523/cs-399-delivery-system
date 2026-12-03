@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ageHeaderFor,
   caseStatusText,
   chipText,
   deadlineInfo,
@@ -127,5 +128,15 @@ describe('views', () => {
     expect(parseView(null, 'dispatcher')).toBe('all_open')
     expect(parseView('everything', 'manager')).toBe('all_open')
     expect(parseView('mine', 'customer_service')).toBe('all_open')
+  })
+})
+
+describe('ageHeaderFor', () => {
+  it('says "Open for" once a resolved case is in the table', () => {
+    expect(ageHeaderFor([{ status: 'open' }, { status: 'in_progress' }])).toBe('Age')
+    expect(ageHeaderFor([{ status: 'open' }, { status: 'resolved' }])).toBe('Open for')
+    expect(ageHeaderFor([{ status: 'resolved' }])).toBe('Open for')
+    expect(ageHeaderFor([])).toBe('Age')
+    expect(ageHeaderFor(null)).toBe('Age')
   })
 })

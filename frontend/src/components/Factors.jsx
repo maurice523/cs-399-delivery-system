@@ -16,6 +16,7 @@ export function FactorChips({ factors, openKey, onToggle, detailId }) {
               type="button"
               className="chip chip-button"
               data-kind="sentiment"
+              data-analysis={factor.status ?? undefined}
               aria-expanded={openKey === factor.key}
               aria-controls={openKey === factor.key ? detailId : undefined}
               onClick={() => onToggle(factor.key)}

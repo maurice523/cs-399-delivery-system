@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { homePath, isStaff, roleLabel } from './roles.js'
+import { homePath, isStaff, navFor, roleLabel } from './roles.js'
 
 describe('homePath', () => {
   it('sends every staff role to the exception queue', () => {
@@ -33,5 +33,20 @@ describe('roles', () => {
     expect(isStaff({ role: 'customer_service' })).toBe(true)
     expect(isStaff({ role: 'driver' })).toBe(false)
     expect(isStaff(null)).toBe(false)
+  })
+})
+
+describe('navFor', () => {
+  const labels = (role) => navFor(role).map((item) => item.label)
+
+  it('gives each role its pages, in order', () => {
+    expect(labels('manager')).toEqual(['Queue', 'New ticket', 'Dashboard', 'Orders'])
+    expect(labels('dispatcher')).toEqual(['Queue'])
+    expect(labels('customer_service')).toEqual(['Queue', 'New ticket'])
+    expect(labels('driver')).toEqual([])
+  })
+
+  it('links each page by its path', () => {
+    expect(navFor('manager').map((item) => item.to)).toEqual(['/queue', '/tickets/new', '/dashboard', '/orders'])
   })
 })

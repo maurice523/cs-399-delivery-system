@@ -1,6 +1,6 @@
 import { NavLink } from 'react-router-dom'
 import { useAuth } from '../auth.jsx'
-import { isStaff, roleLabel } from '../roles.js'
+import { isStaff, navFor, roleLabel } from '../roles.js'
 
 export default function TopBar() {
   const { user, logout } = useAuth()
@@ -10,8 +10,11 @@ export default function TopBar() {
         <span className="brand">Routewise</span>
         {isStaff(user) && (
           <nav className="topnav" aria-label="Main">
-            <NavLink to="/queue">Queue</NavLink>
-            {user.role === 'manager' && <NavLink to="/orders">Orders</NavLink>}
+            {navFor(user.role).map((item) => (
+              <NavLink key={item.to} to={item.to}>
+                {item.label}
+              </NavLink>
+            ))}
           </nav>
         )}
         <span className="topbar-user">

@@ -16,7 +16,6 @@ Routewise helps a regional delivery company find, rank and resolve disrupted del
 |---|---|---|
 | API (FastAPI; SQLite locally, Cloudflare D1 when deployed) | `backend/` | http://localhost:8000 |
 | Staff and driver app (React + Vite) | `frontend/` | http://localhost:5173 |
-| Fake store website that sends orders (React + Vite) | `storefront/` | http://localhost:5174 |
 | Sentiment service (open-source `cardiff` model, Google Cloud Run) | `sentiment-service/` | http://localhost:8001 |
 
 ## Run it
@@ -31,11 +30,9 @@ cd backend && uv sync && uv run uvicorn app.main:app --reload --app-dir src
 cd frontend && npm install && npm run dev
 ```
 
-```bash
-cd storefront && npm install && npm run dev
-```
+The first start of the API creates `backend/delivery.db`. It fills the database with the staff accounts, 4 drivers, 30 days of delivery history with resolved cases, about 10 cases open right now, and 20 live orders. The frontend forwards `/api` to the API.
 
-The first start of the API creates `backend/delivery.db`. It fills the database with the staff accounts, 4 drivers, 30 days of delivery history with resolved cases, about 10 cases open right now, and 20 live orders. Both web apps forward `/api` to the API.
+New orders can also come from a store's own system through `POST /api/intake/orders` (an optional `customer_id` and `promised_by`; the deadline defaults to 5 PM Eastern on the next weekday). There is no store website: the seed provides the customers and orders.
 
 **Sentiment is optional.** Without `SENTIMENT_URL`, everything works and messages show as "not analyzed". To score messages, run the service locally or point the backend at the deployed one (see [Settings](#settings)). The service, the model choice and its bake-off notebook are described in [sentiment-service/README.md](sentiment-service/README.md).
 
@@ -55,7 +52,6 @@ Open http://localhost:5173. The login page has one-tap buttons for every account
 1. Sign in as Dana. The queue lists open cases by score, and each row shows the parts of its score.
 2. In a private window, sign in as Driver 1. Press **Start delivery**, then **Not delivered**, pick **Damaged**, and add a message.
    - Within a few seconds, the case appears in Dana's queue. Screens refresh every 3 seconds.
-3. Open http://localhost:5174, fill in an order and place it. Drivers receive it automatically.
 
 ## Seed data
 
@@ -101,12 +97,12 @@ To turn sentiment on, set two things:
 
 Keep the key out of git.
 
-The two web apps have optional `.env.local` files (`frontend/.env.example`, `storefront/.env.example`).
+The frontend has an optional `.env.local` file (see `frontend/.env.example`).
 
 ## Deploying
 
 Everything runs on Cloudflare at `routewise.mauriceneme.com`:
 - the API as a Python Worker with D1;
-- the frontend and the storefront as static-asset Workers.
+- the frontend as a static-asset Worker.
 
 The sentiment service runs on Google Cloud Run. The steps are in [docs/cloudflare-setup.md](docs/cloudflare-setup.md) and [sentiment-service/README.md](sentiment-service/README.md).

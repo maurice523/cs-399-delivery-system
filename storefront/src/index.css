@@ -18,11 +18,35 @@ p { margin: 0; }
 form { display: grid; gap: 1rem; margin-top: 0.75rem; }
 .field { display: grid; gap: 0.25rem; }
 label { font-weight: 600; }
-input {
+input, select {
   font: inherit; min-height: 2.75rem; padding: 0.45rem 0.7rem; color: inherit;
   background: #fff; border: 1.5px solid var(--line); border-radius: 6px;
 }
-input[aria-invalid='true'] { border-color: var(--error); }
+input[aria-invalid='true'], select[aria-invalid='true'] { border-color: var(--error); }
+input[readonly] { background: #eef3f2; color: var(--soft); }
+.brand { font-size: 0.85rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent); }
+.note { color: var(--soft); font-size: 0.92rem; }
+.badge {
+  display: inline-block; padding: 0.05rem 0.5rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600;
+  vertical-align: 0.05em; border: 1px solid currentColor;
+}
+.badge-key_account { color: #7a4a00; background: #fff4dc; }
+.badge-business { color: #0f4f6b; background: #e3f1f7; }
+.badge-occasional { color: var(--soft); background: #fff; }
+fieldset.choices { border: 0; margin: 0; padding: 0; gap: 0.35rem; }
+fieldset.choices legend { font-weight: 600; padding: 0; margin-bottom: 0.25rem; }
+.choice { display: flex; gap: 0.6rem; align-items: flex-start; font-weight: 400; cursor: pointer; padding: 0.3rem 0; }
+.choice input { min-height: 0; margin: 0.25rem 0 0; width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
+.when { display: block; color: var(--soft); font-size: 0.92rem; font-variant-numeric: tabular-nums; }
+.receipt { display: grid; gap: 0.6rem; padding: 1rem 1.1rem; background: #fff; border: 1.5px solid var(--line); border-radius: 8px; }
+.receipt-label { color: var(--soft); font-size: 0.85rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.tracking-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.receipt .tracking { font-size: 1.9rem; letter-spacing: 0.02em; overflow-wrap: anywhere; }
+.facts { display: grid; gap: 0.45rem; margin: 0.25rem 0 0; }
+.facts div { display: grid; grid-template-columns: 6.5rem 1fr; gap: 0.5rem; }
+.facts dt { color: var(--soft); }
+.facts dd { margin: 0; }
+.btn-small { min-height: 2.2rem; padding: 0.2rem 0.8rem; font-size: 0.92rem; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .error { color: var(--error); font-size: 0.92rem; }
 .form-error { padding: 0.7rem 0.9rem; background: #fbe9e7; border-radius: 6px; font-weight: 500; }

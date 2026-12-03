@@ -183,6 +183,14 @@ async def get_customer(db: Database, customer_id: int) -> dict | None:
     return await db.first("SELECT * FROM customers WHERE id = ?", (customer_id,))
 
 
+async def list_customers(db: Database) -> list[dict]:
+    """Every customer, key accounts first, then business, then occasional; by name within each."""
+    return await db.all(
+        "SELECT id, name, segment, phone FROM customers"
+        " ORDER BY CASE segment WHEN 'key_account' THEN 0 WHEN 'business' THEN 1 ELSE 2 END, name, id"
+    )
+
+
 # --- Exceptions (cases) -------------------------------------------------------
 
 _IN_TRANSIT_SQL = ", ".join(f"'{status}'" for status in IN_TRANSIT)

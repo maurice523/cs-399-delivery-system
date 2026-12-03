@@ -52,10 +52,19 @@ Open http://localhost:5173. The login page has one-tap buttons for every account
 
 ## Try it
 
+With the seed data:
+
 1. Sign in as Dana. The queue lists open cases by score, and each row shows the parts of its score.
 2. In a private window, sign in as Driver 1. Press **Start delivery**, then **Not delivered**, pick **Damaged**, and add a message.
    - Within a few seconds, the case appears in Dana's queue. Screens refresh every 3 seconds.
-3. Open http://localhost:5174, fill in an order and place it. Drivers receive it automatically.
+
+From an empty start, one order through the whole platform:
+
+1. Sign in as Jamal, open **Orders** and press **Reset No Data**. Every order and case is deleted; staff, drivers and customers stay.
+2. Open the store at http://localhost:5174. Pick a customer (for example Lehigh Valley Medical Supply, a key account) or order as a guest, choose a delivery deadline such as **In 2 hours**, and place the order. Note the tracking number. The order goes to the free driver with the fewest orders (see Jamal's **Orders** board).
+3. Sign in as that driver: **Start delivery**, then **Not delivered**, **Damaged**, with a message. A case opens in the queue, scored on the deadline, the key account and the damage.
+4. Sign in as Lena: **New ticket** with the tracking number and the customer's words. The ticket joins the case.
+5. Sign in as Dana and open the case: follow the recommended next step (request a reship; she becomes the owner), draft a customer update, edit it and mark it as sent, then resolve the case as reshipped. The order is completed, the case is under **Resolved today**, its timeline tells the whole story, and Jamal's dashboard counts it.
 
 ## Seed data
 

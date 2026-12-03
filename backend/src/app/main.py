@@ -103,7 +103,7 @@ async def intake_cors(request: Request, call_next):
     if request.method == "OPTIONS":
         response = Response(status_code=204 if allowed else 403)
         if allowed:
-            response.headers["Access-Control-Allow-Methods"] = "POST"
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST"
             response.headers["Access-Control-Allow-Headers"] = "content-type, x-intake-key"
             response.headers["Access-Control-Max-Age"] = "600"
     else:

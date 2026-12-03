@@ -64,6 +64,15 @@ class IntakeOut(BaseModel):
     promised_by: str | None = None
 
 
+class IntakeCustomerOut(BaseModel):
+    """A customer the store can pick, so the order gets that customer's segment."""
+
+    id: int
+    name: str
+    segment: Literal["key_account", "business", "occasional"]
+    phone: str | None = None
+
+
 # --- Manager -------------------------------------------------------------------
 
 

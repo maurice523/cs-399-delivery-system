@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from app import repo, services
 from app.config import settings
 from app.db import Database, get_db
-from app.schemas import IntakeOrderIn, IntakeOut
+from app.schemas import IntakeCustomerOut, IntakeOrderIn, IntakeOut
 
 router = APIRouter(prefix="/api/intake", tags=["intake"])
 
@@ -26,3 +26,9 @@ async def create_order(body: IntakeOrderIn, db: Database = Depends(get_db)):
             detail=[{"type": "value_error", "loc": ["body", "customer_id"], "msg": "Unknown customer"}],
         )
     return await services.create_order(db, body.model_dump())
+
+
+@router.get("/customers", response_model=list[IntakeCustomerOut], dependencies=[Depends(check_intake_key)])
+async def list_customers(db: Database = Depends(get_db)):
+    """The known customers, so the store can place an order for one (key accounts first)."""
+    return await repo.list_customers(db)

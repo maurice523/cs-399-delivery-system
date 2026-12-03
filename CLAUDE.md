@@ -25,7 +25,7 @@ Four parts:
 |---|---|
 | `backend/` | FastAPI API (Python 3.13, uv). Runs locally on SQLite, and on Cloudflare as a Python Worker (Pyodide) with D1 |
 | `frontend/` | React + Vite (JavaScript, plain CSS) app for staff (manager, dispatcher, customer service) and drivers |
-| `storefront/` | A small fake store website that posts orders to `POST /api/intake/orders` |
+| `storefront/` | A small fake store website that posts orders to `POST /api/intake/orders`, with a customer picker (`GET /api/intake/customers`) and a delivery deadline |
 | `sentiment-service/` | A separate uv project: a small open-source sentiment model (`cardiff`, 8-bit ONNX) behind FastAPI, deployed on Google Cloud Run. `bakeoff/bakeoff.ipynb` documents the model choice |
 
 ## Commands
@@ -50,7 +50,8 @@ cd frontend && npm test                          # vitest + node script tests
 cd frontend && npx vitest run src/pages/Queue.test.jsx   # one file
 cd frontend && npm run lint && npm run build     # oxlint; build
 cd frontend && npm run fetch-model               # one-time download of the in-browser voice model
-cd storefront && npm run dev                     # :5174
+cd storefront && npm run dev                     # :5174; API_PROXY_TARGET works here too
+cd storefront && npm test && npm run lint && npm run build   # node --test (deadline presets); oxlint; build
 ```
 
 Sentiment service:

@@ -301,6 +301,45 @@ def test_store_origin_gets_cors_headers_only_when_allowed(fleet_client, monkeypa
     assert "access-control-allow-origin" not in fleet_client.post("/api/intake/orders", json=order_fields(), headers=stranger).headers
 
 
+def test_store_lists_customers_key_accounts_first(client):
+    response = client.get("/api/intake/customers")  # no login: the store is not a user
+    assert response.status_code == 200
+    customers = response.json()
+    assert len(customers) == 40
+    assert set(customers[0]) == {"id", "name", "segment", "phone"}
+    order = {"key_account": 0, "business": 1, "occasional": 2}
+    keys = [(order[c["segment"]], c["name"]) for c in customers]
+    assert keys == sorted(keys)
+    lehigh = next(c for c in customers if c["name"] == "Lehigh Valley Medical Supply")
+    assert lehigh == {"id": 22, "name": "Lehigh Valley Medical Supply", "segment": "key_account", "phone": "+1 610-555-0187"}
+
+
+def test_store_customer_list_is_empty_without_customers(fleet_client):
+    assert fleet_client.get("/api/intake/customers").json() == []
+
+
+def test_customer_list_needs_the_intake_key_when_configured(client, monkeypatch):
+    monkeypatch.setattr(settings, "intake_api_key", "s3cret")
+    assert client.get("/api/intake/customers").status_code == 401
+    assert client.get("/api/intake/customers", headers={"x-intake-key": "wrong"}).status_code == 401
+    assert client.get("/api/intake/customers", headers={"x-intake-key": "s3cret"}).status_code == 200
+
+
+def test_store_origin_may_read_customers_across_origins(fleet_client, monkeypatch):
+    monkeypatch.setattr(settings, "intake_allowed_origins", ["https://store.example.com"])
+    store = {"origin": "https://store.example.com"}
+    preflight = fleet_client.options(
+        "/api/intake/customers",
+        headers={**store, "access-control-request-method": "GET", "access-control-request-headers": "x-intake-key"},
+    )
+    assert preflight.status_code == 204
+    assert "GET" in preflight.headers["access-control-allow-methods"]
+    listed = fleet_client.get("/api/intake/customers", headers=store)
+    assert listed.headers["access-control-allow-origin"] == "https://store.example.com"
+    stranger = {"origin": "https://evil.example.com"}
+    assert "access-control-allow-origin" not in fleet_client.get("/api/intake/customers", headers=stranger).headers
+
+
 def test_other_routes_never_get_cors_headers(fleet_client, monkeypatch):
     monkeypatch.setattr(settings, "intake_allowed_origins", ["https://store.example.com"])
     response = fleet_client.get("/api/health", headers={"origin": "https://store.example.com"})

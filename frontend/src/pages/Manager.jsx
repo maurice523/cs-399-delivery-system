@@ -147,8 +147,8 @@ export default function Manager() {
             className="btn btn-danger"
             disabled={busy}
             onClick={() => {
-              if (!window.confirm('Reset No Data?\n\nThis deletes every order and delivery and leaves none. New orders will come from the store.')) return
-              act(post('/api/orders/reset-empty'), () => 'All orders deleted. Orders from the store will appear here.')
+              if (!window.confirm('Reset No Data?\n\nThis deletes every order, case, ticket and event and leaves none. Staff, drivers and customers stay. New orders will come from the store website.')) return
+              act(post('/api/orders/reset-empty'), () => 'All orders and cases deleted. Orders placed on the store website will appear here.')
             }}
           >
             Reset No Data

@@ -118,4 +118,4 @@ Everything runs on Cloudflare at `routewise.mauriceneme.com`:
 - the API as a Python Worker with D1;
 - the frontend and the storefront as static-asset Workers.
 
-The sentiment service runs on Google Cloud Run. The steps are in [docs/cloudflare-setup.md](docs/cloudflare-setup.md) and [sentiment-service/README.md](sentiment-service/README.md).
+The sentiment service runs on Google Cloud Run. The API Worker reaches it through two Worker secrets, `SENTIMENT_URL` and `SENTIMENT_KEY` (`npx wrangler secret put … --name routewise-api`). Database changes go out with `npx wrangler d1 migrations apply routewise --remote`, before the API that needs them. The steps are in [docs/cloudflare-setup.md](docs/cloudflare-setup.md) and [sentiment-service/README.md](sentiment-service/README.md).

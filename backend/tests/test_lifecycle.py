@@ -32,9 +32,16 @@ def test_new_order_is_assigned_straight_away_when_a_driver_is_free(fleet_db):
     assert repo.active_assignment(fleet_db, order["id"])["assigned_by"] == "auto"
 
 
-def test_new_orders_spread_over_drivers(fleet_db):
-    drivers = [driver_of(fleet_db, services.create_order(fleet_db, order_fields())["id"]) for _ in range(4)]
+def test_new_orders_on_different_routes_spread_over_drivers(fleet_db):
+    cities = ["Newark", "Edison", "Philadelphia", "Yonkers"]  # NJ-7, NJ-3, PA-1, NY-5
+    drivers = [driver_of(fleet_db, services.create_order(fleet_db, order_fields(city=c))["id"]) for c in cities]
     assert drivers == [1, 2, 3, 4]
+
+
+def test_new_orders_on_one_route_fill_one_driver_first(fleet_db):
+    cities = ["Newark", "Elizabeth", "Jersey City", "Newark"]  # all NJ-7
+    drivers = [driver_of(fleet_db, services.create_order(fleet_db, order_fields(city=c))["id"]) for c in cities]
+    assert drivers == [1, 1, 1, 2]
 
 
 def test_new_order_waits_as_pending_when_every_driver_is_full(db):
@@ -135,12 +142,14 @@ def test_reassign_moves_the_order_and_keeps_the_history(fleet_db):
 
 
 def test_reassign_frees_a_slot_that_a_pending_order_takes(db):
-    # Seeded: every driver is full. Order 1 is on driver 1, order 2 on driver 2.
-    on_driver_1, on_driver_2 = live_orders(db, "assigned")[:2]
+    # Seeded: every driver is full.
+    on_driver_1 = repo.driver_orders(db, 1, "assigned")[0]
+    on_driver_2 = repo.driver_orders(db, 2, "assigned")[0]
     services.unassign_order(db, on_driver_2["id"])  # driver 2 has room; the order is held as pending
+    first_in_line = repo.pending_orders(db)[0]
     services.assign_order(db, on_driver_1["id"], 2)  # driver 1 now has room instead
-    # The refill rule gives driver 1 the oldest pending order, which is the one that was held.
-    assert driver_of(db, on_driver_2["id"]) == 1
+    # The refill rule gives driver 1 the first order in the pending line.
+    assert driver_of(db, first_in_line["id"]) == 1
     assert driver_of(db, on_driver_1["id"]) == 2
     assert count_by_status(db) == {"assigned": 12, "pending": 8}
 
@@ -224,7 +233,10 @@ def test_another_drivers_delivery_looks_like_it_does_not_exist(db):
 
 def test_driver_is_refilled_only_after_finishing_the_run(db):
     first, second, third = services.start_delivery(db, 1)
-    oldest_pending = [o["id"] for o in repo.pending_orders(db)][:3]
+    # What the refill will take: the first order in line, then its route's next orders, then the rest of the line.
+    head, *rest = repo.pending_orders(db)
+    same_route = [o["id"] for o in rest if o["route_id"] == head["route_id"]]
+    oldest_pending = ([head["id"]] + same_route + [o["id"] for o in rest if o["id"] not in same_route])[:3]
 
     services.report_result(db, 1, first["id"], success=True)
     services.report_result(db, 1, second["id"], success=False, reason="Wrong address", reason_code="wrong_address")
@@ -240,7 +252,7 @@ def test_driver_is_refilled_only_after_finishing_the_run(db):
     driver = repo.get_driver_with_load(db, 1)
     assert (driver["assigned_count"], driver["out_count"], driver["on_run"]) == (3, 0, 0)
     taken = [o["order_id"] for o in repo.driver_assigned_orders(db, 1)]
-    assert taken == oldest_pending  # the oldest pending orders, in order
+    assert taken == oldest_pending  # in line, grouped by route
     assert count_by_status(db) == {"assigned": 12, "completed": 2, "under-review": 1, "pending": 5}
 
 

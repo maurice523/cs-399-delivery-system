@@ -61,16 +61,34 @@ With the seed data:
 From an empty start, one order through the whole platform:
 
 1. Sign in as Jamal, open **Orders** and press **Reset No Data**. Every order and case is deleted; staff, drivers and customers stay.
-2. Open the store at http://localhost:5174. Pick a customer (for example Lehigh Valley Medical Supply, a key account) or order as a guest, choose a delivery deadline such as **In 2 hours**, and place the order. Note the tracking number. The order goes to the free driver with the fewest orders (see Jamal's **Orders** board).
+2. Open the store at http://localhost:5174. Pick a customer (for example Lehigh Valley Medical Supply, a key account) or enter a new one, pick a city from the list (for example Newark), choose a delivery deadline such as **In 2 hours**, and place the order. Note the tracking number. The order goes to a free driver (see Jamal's **Orders** board and "How orders reach drivers" below).
 3. Sign in as that driver: **Start delivery**, then **Not delivered**, **Damaged**, with a message. A case opens in the queue, scored on the deadline, the key account and the damage.
 4. Sign in as Lena: **New ticket** with the tracking number and the customer's words. The ticket joins the case.
 5. Sign in as Dana and open the case: follow the recommended next step (request a reship; she becomes the owner), draft a customer update, edit it and mark it as sent, then resolve the case as reshipped. The order is completed, the case is under **Resolved today**, its timeline tells the whole story, and Jamal's dashboard counts it.
 
+### What the store may send
+
+The store's intake (`POST /api/intake/orders`) checks everything that drives the queue and dispatch:
+
+- **City.** Only the cities Routewise serves: 23 cities on 8 routes, listed by `GET /api/intake/cities` (the store's city picker) and kept in the `route_cities` table. The match ignores case and extra spaces, and the order keeps the canonical spelling. Any other city is turned down with a 422 ("We don't deliver to Springfield yet"). The city gives the order its **route**, and the route its **state** and **carrier**. An order in a contract carrier's city (for example Allentown, Keystone Freight) never goes to the fleet: it stays pending until the carrier's CSV reports it delivered.
+- **Deadline.** In the future and at most **30 days** ahead. Without one, it is 5 PM Eastern on the next business day. Nothing moves a deadline afterwards: a carrier's delay report shows in the case's score instead.
+- **Customer.** A picked customer works as before. Otherwise the order joins the customer with the same phone number (digits only, with or without the leading 1), or a new **occasional** customer is made, so every order has a segment.
+
 ### How orders reach drivers
 
-A driver holds at most 3 orders and takes new ones only when not on a run (from **Start delivery** until **Finish delivery**). Orders no driver can take wait as pending, and auto-assign hands them out in this order: **redeliveries** first (orders with a failed delivery attempt), then the **earliest deadline**, then the oldest. Contract-carrier orders never go to the fleet.
+A driver holds at most 3 orders and takes new ones only when not on a run (from **Start delivery** until **Finish delivery**). Orders no driver can take wait as pending, in this order: **redeliveries** first (orders with a failed delivery attempt), then the **earliest deadline**, then the oldest. Contract-carrier orders never go to the fleet.
 
-When a case schedules a redelivery (or Jamal presses **Return to pending**) and no driver is free, the redelivery takes the slot of the least urgent order held by a driver who hasn't started their run. That order goes back to pending, and both orders' histories say why. If every driver is on a run, the redelivery waits at the front of the line. The case page always says where its order stands in dispatch, for example "Waiting for a free driver: all 4 drivers are out on a run" or "Assigned to Driver 2; not out yet. TRK-ABC123 went back to pending to make room for this redelivery."
+Auto-assign keeps each driver's run on **one route** where it can:
+
+1. The first order in line picks the driver: a free driver who already holds orders on its route, else the free driver with the fewest orders.
+2. That driver's free slots fill with the same route's next orders, in line.
+3. When the route has nothing left, the next order in line picks a driver the same way. So a driver takes another route's orders only when nobody holds that route and they have the fewest orders, and nobody sits half-empty while orders wait.
+
+Redeliveries are all placed before any other order, so grouping never puts an ordinary order ahead of a redelivery. So six store orders, three around Newark and three around Philadelphia, make two runs of three.
+
+When a case schedules a redelivery (or Jamal presses **Return to pending**) and no driver is free, the redelivery takes the slot of the least urgent order held by a driver who hasn't started their run, preferring a driver already on the redelivery's route. That order goes back to pending, and both orders' histories say why.
+
+On a wrong address, a dispatcher logs **Confirmed the address** on the case and ticks **Correct the address**: a new street and a city from the served list. This works while the order is pending or held under review. The order's address, city, route and state change in the same write, and the case history shows old → new and the new route ("now on NJ-3"). Scheduling the redelivery then sends it to the right route. If every driver is on a run, the redelivery waits at the front of the line. The case page always says where its order stands in dispatch, for example "Waiting for a free driver: all 4 drivers are out on a run" or "Assigned to Driver 2; not out yet. TRK-ABC123 went back to pending to make room for this redelivery."
 
 ## Seed data
 
@@ -91,6 +109,7 @@ cd backend/src && uv run python -m app.seed --reset
 ```bash
 cd backend && uv run pytest
 cd frontend && npm test
+cd storefront && npm test
 cd sentiment-service && uv run pytest
 ```
 
@@ -124,4 +143,4 @@ Everything runs on Cloudflare at `routewise.mauriceneme.com`:
 - the API as a Python Worker with D1;
 - the frontend and the storefront as static-asset Workers.
 
-The sentiment service runs on Google Cloud Run. The API Worker reaches it through two Worker secrets, `SENTIMENT_URL` and `SENTIMENT_KEY` (`npx wrangler secret put … --name routewise-api`). Database changes go out with `npx wrangler d1 migrations apply routewise --remote`, before the API that needs them. The steps are in [docs/cloudflare-setup.md](docs/cloudflare-setup.md) and [sentiment-service/README.md](sentiment-service/README.md).
+The sentiment service runs on Google Cloud Run. The API Worker reaches it through two Worker secrets, `SENTIMENT_URL` and `SENTIMENT_KEY` (`npx wrangler secret put … --name routewise-api`). Database changes go out with `npx wrangler d1 migrations apply routewise --remote`, before the API that needs them. Migration `0007_route_cities.sql` brings the served cities with it and gives existing orders in those cities their route, so apply it before deploying the API that rejects other cities. The steps are in [docs/cloudflare-setup.md](docs/cloudflare-setup.md) and [sentiment-service/README.md](sentiment-service/README.md).

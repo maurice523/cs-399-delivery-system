@@ -104,6 +104,10 @@ async def version_conflict(db: Database, case: dict, sent_version: int, user, no
 # --- Reading -------------------------------------------------------------------------------------
 
 
+# An order's address may be corrected only while no driver has it and it isn't finished.
+CORRECTABLE_ORDER_STATUSES = ("pending", "under-review")
+
+
 def outcomes_for(case: dict) -> list[str]:
     """The outcomes a case may be resolved with now. On an order still held under
     review, only those that close the order; the rest need the redelivery first."""
@@ -135,6 +139,7 @@ def permissions(case: dict, user, unanalyzed: bool = False) -> dict:
         "outcomes": outcomes_for(case) if "resolved" in statuses else [],
         "can_analyze": unanalyzed and sentiment.enabled(),
         "can_send_update": role in STAFF_ROLES,  # GET .../draft, POST .../messages (any status)
+        "can_correct_address": can_own and not resolved and case.get("order_status") in CORRECTABLE_ORDER_STATUSES,
     }
 
 
@@ -269,8 +274,37 @@ def _status_note(status: str, outcome: str | None, waiting_on: str | None, reope
     return "Back in progress"
 
 
+def address_change_note(order: dict, address: str, place: dict) -> str:
+    """The history line's account of a corrected address: old -> new, and the route if it changed."""
+    text = f"Address corrected: {order['address']}, {order['city']} → {address}, {place['city']}"
+    if place["route_id"] != order["route_id"]:
+        carrier = f", {place['carrier_name']}" if place["carrier_kind"] == "contract" else ""
+        text += f" (now on {place['route_code']}{carrier})"
+    return text + "."
+
+
+async def address_correction(db: Database, order: dict, address: str, city: str, stamp: str,
+                             ) -> tuple[list[Stmt], list[Stmt], str | None]:
+    """(guards, writes, history text) for correcting the order's address; nothing when it
+    is the address the order already has. Invalid if we don't serve the city; ConflictError
+    if a driver has the order or it is finished."""
+    if order["status"] not in CORRECTABLE_ORDER_STATUSES:
+        raise ConflictError("The address can only be corrected while the order is pending or held under review,"
+                            " not once a driver has it or it is finished.")
+    try:
+        place = await services.place_for(db, city)
+    except services.UnservedCity as exc:
+        raise Invalid(str(exc)) from None
+    if address == order["address"] and place["city"] == order["city"] and place["route_id"] == order["route_id"]:
+        return [], [], None
+    return ([repo.require_order_status(order["id"], order["status"])],
+            [repo.correct_address(order["id"], address, place["city"], place["route_id"], place["state"], stamp)],
+            address_change_note(order, address, place))
+
+
 async def act(db: Database, exception_id: int, user, action_type: str, note: str | None, status: str | None,
-              outcome: str | None, waiting_on: str | None, version: int, now: datetime) -> None:
+              outcome: str | None, waiting_on: str | None, version: int, now: datetime,
+              address: str | None = None, city: str | None = None) -> None:
     """One submit of the action form: log a work action and, optionally, change status.
 
     The request model has already checked the field pairs (resolved needs an
@@ -294,6 +328,14 @@ async def act(db: Database, exception_id: int, user, action_type: str, note: str
       scheduled_redelivery: the goods still have to reach the customer.
     - Resolving as returned to sender or reshipped also adds that `system` event
       to the order's stream.
+    - `confirmed_address` with an `address` and `city` corrects the order's
+      address while it is pending or held under review (409 otherwise; 422 for
+      a city we don't serve). The same batch updates the order's address, city,
+      route and state, guarded on the order's status, and the action's history
+      line says old -> new (and the new route, if it changed). A pending order
+      is then offered to auto-assign again: it may be on another route, or have
+      moved between the fleet and a contract carrier. Correcting to the address
+      the order already has logs the action alone.
 
     History lines: [assigned, if taken] then one line for the submit (the work
     action carrying the status change; `status_changed` for a bare note that
@@ -307,6 +349,8 @@ async def act(db: Database, exception_id: int, user, action_type: str, note: str
     if current == "resolved" and status is None and action_type != "note":
         raise ConflictError("This case is resolved. A manager can reopen it first.")
     reopened = False
+    if address is not None and current == "resolved":
+        raise ConflictError("This case is resolved. A manager can reopen it first.")
     if status is not None:
         if status == current:
             raise ConflictError(f"The case is already {STATUS_LABELS[current]}")
@@ -352,6 +396,14 @@ async def act(db: Database, exception_id: int, user, action_type: str, note: str
                 else f"{_status_note(status, outcome, waiting_on, False)}. {services.CLOSE_ORDER_NOTE}")
     if status == "resolved" and outcome in OUTCOME_EVENTS:
         order_writes = [*order_writes, repo.insert_event(order["id"], "system", outcome, stamp, OUTCOME_EVENTS[outcome])]
+    corrected = False
+    if address is not None:
+        fix_guards, fix_writes, fix_text = await address_correction(db, order, address, city, stamp)
+        guards += fix_guards
+        order_writes = [*fix_writes, *order_writes]  # before a close, which checks nothing about the address
+        if fix_text:
+            corrected = True
+            note = f"{fix_text} {note}" if note else fix_text
 
     move = (current, status) if status is not None else (None, None)
     if reopened:
@@ -370,6 +422,8 @@ async def act(db: Database, exception_id: int, user, action_type: str, note: str
     await _write(db, case, user, now, writes, guards)
     if requeue:
         await services.auto_assign_quietly(db, swap=True)
+    elif corrected and order["status"] == "pending":
+        await services.auto_assign_quietly(db)
 
 
 async def change_type(db: Database, exception_id: int, user, new_type: str, note: str | None, version: int,

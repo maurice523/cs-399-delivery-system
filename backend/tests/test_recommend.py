@@ -164,15 +164,58 @@ def test_a_resolved_case_needs_nothing(case_type):
     ],
 )
 def test_delivered_goods_close_the_case(case_type, delivered_h, outcome):
-    row = case(case_type, "in_progress", order_status="completed", delivered_at=to_iso(NOW + timedelta(hours=delivered_h)))
+    # A driver's failed delivery came first (a true redelivery), except for the timing types.
+    row = case(case_type, "in_progress", order_status="completed", had_failed_delivery=1,
+               delivered_at=to_iso(NOW + timedelta(hours=delivered_h)))
     advice = recommend.recommend(row, NOW + timedelta(hours=4))
     assert advice["rule"] == "delivered"
     assert (advice["prefill"]["status"], advice["prefill"]["outcome"]) == ("resolved", outcome)
     assert_submittable(advice, "in_progress")
 
 
-def test_a_damaged_delivery_is_not_closed_by_arriving():
-    row = case("damaged", "open", order_status="completed", delivered_at=to_iso(NOW))
+def test_a_redelivery_scheduled_on_the_case_counts_as_one():
+    row = case("failed_attempt", "in_progress", order_status="completed", delivered_at=to_iso(NOW),
+               logged_actions="opened,called_customer,scheduled_redelivery")
+    advice = recommend.recommend(row, NOW)
+    assert advice["rule"] == "delivered" and advice["action"] == "Resolve as redelivered"
+
+
+@pytest.mark.parametrize("delivered_h,outcome", [(3, "delivered_late"), (1, "no_action_needed")])
+def test_a_delay_without_any_failure_still_closes_on_timing(delivered_h, outcome):
+    row = case("delay", "in_progress", order_status="completed", delivered_at=to_iso(NOW + timedelta(hours=delivered_h)))
+    advice = recommend.recommend(row, NOW + timedelta(hours=4))
+    assert advice["rule"] == "delivered" and advice["prefill"]["outcome"] == outcome
+
+
+@pytest.mark.parametrize("case_type", ["failed_attempt", "other", "refused", "wrong_address"])
+@pytest.mark.parametrize("status", ["open", "in_progress", "waiting"])
+def test_a_complaint_on_an_order_delivered_first_time_calls_the_customer(case_type, status):
+    """A ticket on a store order that arrived on the first attempt: no failure, no redelivery."""
+    extra = {"waiting_on": "customer", "waiting_since": to_iso(NOW)} if status == "waiting" else {}
+    row = case(case_type, status, order_status="completed", delivered_at=to_iso(NOW), **extra)
+    advice = recommend.recommend(row, NOW)
+    assert advice["rule"] == "delivered_first_time"
+    assert advice["action"] == "Call the customer: the order was delivered on the first attempt"
+    assert advice["prefill"]["action_type"] == "called_customer"
+    outcomes = {a["prefill"]["outcome"] for a in advice["alternatives"]} | {advice["prefill"]["outcome"]}
+    assert "redelivered" not in outcomes and "address_corrected" not in outcomes
+    assert_submittable(advice, status)
+
+
+def test_after_the_call_a_first_time_delivery_resolves_with_no_action_needed():
+    row = case("other", "in_progress", order_status="completed", delivered_at=to_iso(NOW),
+               logged_actions="opened,assigned,called_customer")
+    advice = recommend.recommend(row, NOW)
+    assert advice["rule"] == "delivered_first_time.called"
+    assert advice["prefill"]["outcome"] == "no_action_needed"
+    assert [a["prefill"]["outcome"] for a in advice["alternatives"]] == ["credited"]
+    assert_submittable(advice, "in_progress")
+
+
+@pytest.mark.parametrize("failed", [0, 1])
+def test_a_damaged_delivery_is_not_closed_by_arriving(failed):
+    # The goods arrived damaged: the damaged flow (reship or credit) applies, never "redelivered".
+    row = case("damaged", "open", order_status="completed", delivered_at=to_iso(NOW), had_failed_delivery=failed)
     assert recommend.recommend(row, NOW)["rule"] == "damaged.first"
 
 

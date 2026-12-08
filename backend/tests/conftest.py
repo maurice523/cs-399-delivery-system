@@ -1,6 +1,7 @@
 import pytest
 
 from tests.sync import repo, sync_db
+from app import seed_history
 from app.auth import local
 from app.db import Database
 from tests.sync import seed_module
@@ -32,8 +33,8 @@ def empty_db(tmp_path) -> Database:
 
 
 @pytest.fixture
-def fleet_db(empty_db) -> Database:
-    """Jamal and four free drivers, no orders yet."""
+def people_db(empty_db) -> Database:
+    """Jamal and four free drivers; no customers, carriers, routes or orders."""
     password_hash = local.hash_password(TEST_PASSWORD)
     stmts = [repo.insert_manager("Jamal", "jamal@demo.test", "+1 555-0000", password_hash)]
     for n in range(1, 5):
@@ -42,6 +43,14 @@ def fleet_db(empty_db) -> Database:
         )
     sync_db(empty_db).batch(stmts)
     return empty_db
+
+
+@pytest.fixture
+def fleet_db(people_db) -> Database:
+    """Jamal and four free drivers, and the customers, carriers and routes (so an order
+    in a served city gets its route); no orders yet."""
+    sync_db(people_db).batch(seed_history.insert_stmts(seed_history.reference_rows()))
+    return people_db
 
 
 @pytest.fixture

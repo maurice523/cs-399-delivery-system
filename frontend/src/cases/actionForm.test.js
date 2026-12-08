@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   EMPTY_FORM,
   actionBody,
+  citiesByState,
+  findCity,
   fitToPermissions,
   initialForm,
   isDirty,
@@ -10,6 +12,7 @@ import {
   prefillGaps,
   savedMessage,
   setField,
+  startAddressFix,
   statusOptionLabel,
   submitLabel,
   validateForm,
@@ -65,13 +68,15 @@ describe('prefillForm', () => {
   const reship = { action_type: 'requested_reship', note: 'Replacement requested.', status: 'resolved', outcome: 'reshipped', waiting_on: null }
 
   it('fills in everything the viewer may submit', () => {
-    expect(prefillForm(reship, dispatcher)).toEqual({
-      action_type: 'requested_reship',
-      note: 'Replacement requested.',
-      status: 'resolved',
-      outcome: 'reshipped',
-      waiting_on: '',
-    })
+    expect(prefillForm(reship, dispatcher)).toEqual(
+      form({
+        action_type: 'requested_reship',
+        note: 'Replacement requested.',
+        status: 'resolved',
+        outcome: 'reshipped',
+        waiting_on: '',
+      }),
+    )
   })
 
   it('keeps waiting-on only with the waiting status', () => {
@@ -226,5 +231,69 @@ describe('words', () => {
     const blank = initialForm(customerService)
     expect(isDirty(blank, blank)).toBe(false)
     expect(isDirty({ ...blank, note: 'x' }, blank)).toBe(true)
+  })
+})
+
+describe('address correction', () => {
+  const canFix = { ...dispatcher, can_correct_address: true }
+  const cannotFix = { ...dispatcher, can_correct_address: false }
+  const cities = [
+    { city: 'Edison', state: 'NJ', route_code: 'NJ-3', carrier_name: 'RouteWise Fleet', carrier_kind: 'company' },
+    { city: 'Newark', state: 'NJ', route_code: 'NJ-7', carrier_name: 'RouteWise Fleet', carrier_kind: 'company' },
+    { city: 'Allentown', state: 'PA', route_code: 'PA-3', carrier_name: 'Keystone Freight', carrier_kind: 'contract' },
+  ]
+  const fixing = form({ action_type: 'confirmed_address', fix_address: true, address: '40 Oak Ave', city: 'Edison' })
+
+  it("starts from the order's current address", () => {
+    const started = startAddressFix(form({ action_type: 'confirmed_address' }), { address: '1 Main St', city: 'Newark' })
+    expect(started).toMatchObject({ fix_address: true, address: '1 Main St', city: 'Newark' })
+  })
+
+  it('sends address and city only with "Confirmed the address"', () => {
+    expect(actionBody(fixing, 3)).toMatchObject({ action_type: 'confirmed_address', address: '40 Oak Ave', city: 'Edison' })
+    expect(actionBody(form({ ...fixing, fix_address: false }), 3)).not.toHaveProperty('address')
+    expect(actionBody(form({ ...fixing, action_type: 'called_customer' }), 3)).not.toHaveProperty('city')
+  })
+
+  it('clears the correction when the action changes or the box is unticked', () => {
+    expect(setField(fixing, 'action_type', 'called_customer')).toMatchObject({ fix_address: false, address: '', city: '' })
+    expect(setField(fixing, 'fix_address', false)).toMatchObject({ fix_address: false, address: '', city: '' })
+    expect(setField(fixing, 'note', 'x')).toMatchObject({ fix_address: true, city: 'Edison' })
+  })
+
+  it('checks the street and the city against the served list', () => {
+    expect(validateForm(fixing, canFix, cities)).toEqual({})
+    expect(validateForm({ ...fixing, city: 'edison' }, canFix, cities)).toEqual({})
+    expect(validateForm({ ...fixing, address: 'x' }, canFix, cities).address).toMatch(/street address/)
+    expect(validateForm({ ...fixing, city: '' }, canFix, cities).city).toBe('Pick the city.')
+    expect(validateForm({ ...fixing, city: 'Springfield' }, canFix, cities).city).toMatch(/We don't deliver to Springfield/)
+    expect(validateForm({ ...fixing, city: 'Springfield' }, canFix, null)).toEqual({}) // the backend checks it then
+    expect(validateForm(fixing, cannotFix, cities).address).toMatch(/pending or held under review/)
+  })
+
+  it('drops the correction after a reload that no longer allows it', () => {
+    const { form: fitted, dropped } = fitToPermissions(fixing, cannotFix)
+    expect(fitted).toMatchObject({ action_type: 'confirmed_address', fix_address: false, address: '' })
+    expect(dropped).toEqual(['the address correction'])
+  })
+
+  it('is not dirty until something is typed', () => {
+    expect(isDirty(prefillForm(null, dispatcher), initialForm(dispatcher))).toBe(false)
+    expect(isDirty(fixing, initialForm(dispatcher))).toBe(true)
+  })
+
+  it('groups the cities by state', () => {
+    expect(citiesByState(cities).map(([state, list]) => [state, list.map((c) => c.city)])).toEqual([
+      ['NJ', ['Edison', 'Newark']],
+      ['PA', ['Allentown']],
+    ])
+    expect(findCity(cities, ' NEWARK ').route_code).toBe('NJ-7')
+  })
+
+  it('says where the order now goes', () => {
+    const body = actionBody(fixing, 3)
+    expect(savedMessage(body, null, { address: '40 Oak Ave', city: 'Edison', route: 'NJ-3' })).toBe(
+      'Logged: confirmed the address. The order now goes to 40 Oak Ave, Edison (route NJ-3).',
+    )
   })
 })

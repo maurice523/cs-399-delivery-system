@@ -5,18 +5,47 @@
 import { ACTION_LABELS, OUTCOME_LABELS, WAITING_ON_LABELS } from './labels.js'
 
 export const NOTE_MAX = 1000
+export const ADDRESS_MIN = 5
+export const ADDRESS_MAX = 200
 
-export const EMPTY_FORM = { action_type: '', note: '', status: '', outcome: '', waiting_on: '' }
+// fix_address: "Confirmed the address" also corrects it (address and city, sent together).
+export const EMPTY_FORM = { action_type: '', note: '', status: '', outcome: '', waiting_on: '', fix_address: false, address: '', city: '' }
 
 // The form fields' element ids, and the order a person meets them (focus goes to the first with an error).
 export const FIELD_IDS = {
   action_type: 'action-type',
+  address: 'action-address',
+  city: 'action-city',
   status: 'action-status-none',
   outcome: 'action-outcome',
   waiting_on: 'action-waiting-customer',
   note: 'action-note',
 }
-export const FIELD_ORDER = ['action_type', 'status', 'outcome', 'waiting_on', 'note']
+export const FIELD_ORDER = ['action_type', 'address', 'city', 'status', 'outcome', 'waiting_on', 'note']
+
+// The address correction goes with "Confirmed the address" only.
+export const correctsAddress = (form) => form.action_type === 'confirmed_address' && Boolean(form.fix_address)
+
+// Tick "Correct the address": start from the order's current address, so only what changed is typed.
+export function startAddressFix(form, order) {
+  return { ...form, fix_address: true, address: order.address ?? '', city: order.city ?? '' }
+}
+
+// The served city with this name (any case), from GET /api/cities, or null.
+export function findCity(cities, name) {
+  const wanted = name.trim().toLowerCase()
+  return (cities ?? []).find((c) => c.city.toLowerCase() === wanted) ?? null
+}
+
+// The served cities by state, for the city picker's groups: [[state, [cities…]], …], in the API's order.
+export function citiesByState(cities) {
+  const groups = new Map()
+  for (const c of cities ?? []) {
+    if (!groups.has(c.state)) groups.set(c.state, [])
+    groups.get(c.state).push(c)
+  }
+  return [...groups]
+}
 
 // Customer service (and anyone on a resolved case, apart from a manager reopening it) may only add a note.
 export function isNoteOnly(permissions) {
@@ -53,16 +82,24 @@ export function fitToPermissions(form, permissions) {
     dropped.push('the outcome')
     next.outcome = ''
   }
+  if (correctsAddress(next) && !permissions.can_correct_address) {
+    dropped.push('the address correction')
+    Object.assign(next, { fix_address: false, address: '', city: '' })
+  }
   return { form: next, dropped }
 }
 
 // Changing the status clears the fields that belong to another status, so a resolved-then-changed
-// form never sends a stray outcome (the backend refuses one without "resolved").
+// form never sends a stray outcome (the backend refuses one without "resolved"). Likewise the
+// address correction belongs to "Confirmed the address".
 export function setField(form, name, value) {
   const next = { ...form, [name]: value }
   if (name === 'status') {
     if (value !== 'resolved') next.outcome = ''
     if (value !== 'waiting') next.waiting_on = ''
+  }
+  if ((name === 'action_type' && value !== 'confirmed_address') || (name === 'fix_address' && !value)) {
+    Object.assign(next, { fix_address: false, address: '', city: '' })
   }
   return next
 }
@@ -74,6 +111,7 @@ export function prefillForm(prefill, permissions) {
   if (!prefill) return blank
   const status = prefill.status && permissions.statuses.includes(prefill.status) ? prefill.status : ''
   return {
+    ...blank,
     action_type: permissions.action_types.includes(prefill.action_type) ? prefill.action_type : blank.action_type,
     note: prefill.note ?? '',
     status,
@@ -96,11 +134,12 @@ export function prefillGaps(prefill, permissions, current = null) {
 }
 
 export function isDirty(form, baseline) {
-  return Object.keys(EMPTY_FORM).some((key) => (form[key] ?? '') !== (baseline[key] ?? ''))
+  return Object.keys(EMPTY_FORM).some((key) => (form[key] || '') !== (baseline[key] || ''))
 }
 
-// Field name -> message. Empty when the form can be sent.
-export function validateForm(form, permissions) {
+// Field name -> message. Empty when the form can be sent. `cities`: the served cities
+// (GET /api/cities), when loaded; without them the backend checks the city.
+export function validateForm(form, permissions, cities = null) {
   const errors = {}
   const note = form.note.trim()
   if (!form.action_type) errors.action_type = 'Pick what you did.'
@@ -118,15 +157,28 @@ export function validateForm(form, permissions) {
     }
   }
 
+  if (correctsAddress(form)) {
+    const address = form.address.trim()
+    const city = form.city.trim()
+    if (!permissions.can_correct_address) {
+      errors.address = 'The address can only be corrected while the order is pending or held under review.'
+    } else if (address.length < ADDRESS_MIN || address.length > ADDRESS_MAX) {
+      errors.address = `Enter the street address (${ADDRESS_MIN} to ${ADDRESS_MAX} characters).`
+    }
+    if (!city) errors.city = 'Pick the city.'
+    else if (cities && !findCity(cities, city)) errors.city = `We don't deliver to ${city}. Pick a city from the list.`
+  }
+
   if (form.action_type === 'note' && !form.status && !note) errors.note = 'Write the note.'
   if (note.length > NOTE_MAX) errors.note = `Keep the note under ${NOTE_MAX} characters.`
   return errors
 }
 
-// The request body. Blank fields become null; outcome and waiting_on only travel with their status.
+// The request body. Blank fields become null; outcome and waiting_on only travel with their status,
+// and a corrected address and city only with "Confirmed the address".
 export function actionBody(form, version) {
   const status = form.status || null
-  return {
+  const body = {
     action_type: form.action_type,
     note: form.note.trim() || null,
     status,
@@ -134,6 +186,8 @@ export function actionBody(form, version) {
     waiting_on: status === 'waiting' ? form.waiting_on || null : null,
     version,
   }
+  if (correctsAddress(form)) Object.assign(body, { address: form.address.trim(), city: form.city.trim() })
+  return body
 }
 
 export function actionLabel(actionType) {
@@ -161,9 +215,14 @@ export function submitLabel(form, current) {
 }
 
 // The 'Saved' line after a submit. `dispatch` (the reply's order_dispatch) when the submit sent a
-// held order back to dispatch for a redelivery: the line then says where the order went.
-export function savedMessage(body, dispatch = null) {
+// held order back to dispatch for a redelivery: the line then says where the order went. `order`
+// (the reply's order, with `route`, its route code) says where a corrected address now is.
+export function savedMessage(body, dispatch = null, order = null) {
   const logged = `Logged: ${actionLabel(body.action_type).toLowerCase()}.`
+  if (body.address && order) {
+    const route = order.route ? ` (route ${order.route})` : ''
+    return `${logged} The order now goes to ${order.address}, ${order.city}${route}.`
+  }
   if (dispatch) {
     const saved = body.status === 'resolved' ? savedMessage(body) : logged
     return `${saved} Sent back to dispatch: ${dispatch.summary}.`

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -18,6 +18,10 @@ StaffRole = Literal["manager", "dispatcher", "customer_service"]
 TargetStatus = Literal["in_progress", "waiting", "resolved"]  # no change ever leads back to open
 TicketCategory = Literal["delay", "failed_attempt", "wrong_address", "damaged", "other"]
 SentimentStatus = Literal["none", "analyzed", "failed"]  # none: not sent to the model (yet, or sentiment is off)
+
+# How far ahead a delivery deadline may be. The pending line sorts by deadline, so
+# a far-future one would sit last for ever (the storefront's custom picker has the same bound).
+MAX_PROMISE_DAYS = 30
 
 
 class LoginRequest(BaseModel):
@@ -43,17 +47,34 @@ class IntakeOrderIn(BaseModel):
     customer_name: str = Field(min_length=2, max_length=100)
     customer_phone: str = Field(min_length=7, max_length=20, pattern=r"^[0-9 +()\-]+$")
     address: str = Field(min_length=5, max_length=200)
+    # A city we serve (GET /api/intake/cities), any case; stored with its canonical spelling.
+    # Anything else is turned down with 422 "We don't deliver to X yet".
     city: str = Field(min_length=2, max_length=100)
     package_description: str = Field(min_length=2, max_length=200)
     weight_kg: float = Field(gt=0, le=100)
-    customer_id: int | None = Field(default=None, gt=0)  # a known customer, which gives the order its segment
-    promised_by: AwareDatetime | None = None  # default: 5 PM Eastern on the next business day
+    # A known customer, which gives the order its segment. Without one, the customer with the
+    # same phone number, or a new occasional customer.
+    customer_id: int | None = Field(default=None, gt=0)
+    # Default: 5 PM Eastern on the next business day. At most MAX_PROMISE_DAYS ahead.
+    promised_by: AwareDatetime | None = None
+
+    @field_validator("customer_phone")
+    @classmethod
+    def phone_has_digits(cls, value: str) -> str:
+        if sum(ch.isdigit() for ch in value) < 7:
+            raise ValueError("customer_phone needs at least 7 digits")
+        return value
 
     @field_validator("promised_by")
     @classmethod
-    def deadline_in_future(cls, value: datetime | None) -> datetime | None:
-        if value is not None and value <= datetime.now(timezone.utc):
+    def deadline_in_range(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return value
+        now = datetime.now(timezone.utc)
+        if value <= now:
             raise ValueError("promised_by must be in the future")
+        if value > now + timedelta(days=MAX_PROMISE_DAYS):
+            raise ValueError(f"promised_by must be within {MAX_PROMISE_DAYS} days")
         return value
 
 
@@ -62,6 +83,28 @@ class IntakeOut(BaseModel):
     tracking_number: str
     status: OrderStatus
     promised_by: str | None = None
+    city: str  # the canonical spelling of the city sent
+    state: str
+    route_code: str
+    carrier_kind: Literal["company", "contract"]  # contract: a partner carrier delivers it, never our drivers
+    carrier_name: str
+    customer_id: int  # the customer sent, or the one found or made from the phone number
+    segment: Literal["key_account", "business", "occasional"]
+
+
+class IntakeCityOut(BaseModel):
+    """A city we deliver to, for the store's city picker."""
+
+    city: str
+    state: str  # e.g. "NJ"
+    route_code: str
+
+
+class ServedCityOut(IntakeCityOut):
+    """A city we deliver to, for staff: with who carries it."""
+
+    carrier_name: str
+    carrier_kind: Literal["company", "contract"]
 
 
 class IntakeCustomerOut(BaseModel):
@@ -387,6 +430,9 @@ class CasePermissionsOut(BaseModel):
     outcomes: list[Outcome]  # valid outcomes for resolving now (only the closing ones while the order is under review)
     can_analyze: bool  # POST .../analyze: sentiment is on and some words aren't analyzed (failed, or never sent)
     can_send_update: bool  # GET .../draft and POST .../messages (customer updates)
+    # confirmed_address may carry a corrected address and city: dispatchers and managers, on an
+    # unresolved case whose order is pending or held under review (not with a driver, not finished)
+    can_correct_address: bool
 
 
 class CaseSentimentOut(BaseModel):
@@ -437,6 +483,11 @@ class CaseActionIn(BaseModel):
     status: TargetStatus | None = None
     outcome: Outcome | None = None  # required with status "resolved", refused otherwise
     waiting_on: WaitingOn | None = None  # required with status "waiting", refused otherwise
+    # A corrected delivery address, with "confirmed_address" only, both together. The city must
+    # be one we serve (GET /api/cities); the order's route and state follow it. Only on an order
+    # that is pending or held under review (permissions.can_correct_address).
+    address: str | None = Field(default=None, min_length=5, max_length=200)
+    city: str | None = Field(default=None, min_length=2, max_length=100)
     version: int = Field(ge=1)
 
     @model_validator(mode="after")
@@ -447,6 +498,10 @@ class CaseActionIn(BaseModel):
             raise ValueError("waiting_on is required to set a case waiting, and only then")
         if self.action_type == "note" and self.status is None and self.note is None:
             raise ValueError("a note needs some text")
+        if (self.address is None) != (self.city is None):
+            raise ValueError("a corrected address needs both address and city")
+        if self.address is not None and self.action_type != "confirmed_address":
+            raise ValueError("an address correction goes with confirmed_address")
         return self
 
 

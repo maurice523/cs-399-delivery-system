@@ -14,6 +14,7 @@ import {
   prefillGaps,
   savedMessage,
   setField,
+  startAddressFix,
   validateForm,
   withDefaults,
 } from '../cases/actionForm.js'
@@ -346,12 +347,18 @@ export default function Case() {
   const formHeadingRef = useRef(null)
   const updateRef = useRef(null)
 
+  const [cities, setCities] = useState(null) // served cities, for a corrected address; null until loaded
+
   const canOwn = OWNER_ROLES.includes(user.role)
   useEffect(() => {
     if (!canOwn) return
     api('/api/staff?can_own=true')
       .then(setStaff)
       .catch(() => setStaff([]))
+    // Without the list the city is a text box and the backend checks it.
+    api('/api/cities')
+      .then(setCities)
+      .catch(() => setCities(null))
   }, [canOwn])
 
   // Another case: start over.
@@ -424,7 +431,7 @@ export default function Case() {
   }
 
   function onChange(name, value) {
-    edit(setField(filled, name, value))
+    edit(name === 'fix_address' && value ? startAddressFix(filled, data.order) : setField(filled, name, value))
     if (errors[name]) setErrors((e) => ({ ...e, [name]: undefined }))
   }
 
@@ -454,7 +461,7 @@ export default function Case() {
 
   async function submitAction(event) {
     event.preventDefault()
-    const found = validateForm(filled, perms)
+    const found = validateForm(filled, perms, cities)
     setErrors(found)
     const first = FIELD_ORDER.find((name) => found[name])
     if (first) {
@@ -465,7 +472,11 @@ export default function Case() {
     // Scheduling the redelivery of a held order sends it back to dispatch: say where it went.
     const requeues = body.action_type === 'scheduled_redelivery' && data.order.status === 'under-review'
     const fresh = await write('action', `${path}/actions`, body, (reply) =>
-      savedMessage(body, requeues && reply.order.status !== 'under-review' ? reply.order_dispatch : null),
+      savedMessage(
+        body,
+        requeues && reply.order.status !== 'under-review' ? reply.order_dispatch : null,
+        body.address ? { ...reply.order, route: reply.route?.code ?? null } : null,
+      ),
     )
     if (fresh) {
       setForm(EMPTY_FORM)
@@ -612,6 +623,7 @@ export default function Case() {
                 onSubmit={submitAction}
                 onClear={clearForm}
                 headingRef={formHeadingRef}
+                cities={cities}
               />
             )}
             {perms.can_send_update && (

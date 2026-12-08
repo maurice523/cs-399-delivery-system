@@ -147,6 +147,13 @@ describe('errorsHint', () => {
     )
     expect(errorsHint([{ code: 'already_imported' }, { code: 'bad_date' }])).toMatch(/^Nothing from these rows was saved\. Fix them/)
   })
+
+  it('says the orders must exist first when every row names an unknown tracking number', () => {
+    const hint = errorsHint([{ code: 'unknown_tracking_number' }, { code: 'unknown_tracking_number' }])
+    expect(hint).toMatch(/no order has these tracking numbers/)
+    expect(hint).not.toMatch(/Fix them/)
+    expect(errorsHint([{ code: 'unknown_tracking_number' }, { code: 'bad_date' }])).toMatch(/Fix them/)
+  })
 })
 
 describe('batch detail', () => {

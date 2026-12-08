@@ -119,6 +119,9 @@ export function caseChangeText(item) {
 export function errorsHint(errors) {
   const repeats = errors.every((e) => e.code === 'already_imported' || e.code === 'duplicate_in_file')
   if (repeats) return 'These rows are already saved (or repeat an earlier line), so there is nothing to fix.'
+  if (errors.every((e) => e.code === 'unknown_tracking_number')) {
+    return "Nothing from these rows was saved: no order has these tracking numbers. Rows can only add to orders that already exist, so check the numbers, or upload the file again once the orders have been placed."
+  }
   return 'Nothing from these rows was saved. Fix them and upload the file again: rows already imported are turned down as repeats, so nothing is saved twice.'
 }
 

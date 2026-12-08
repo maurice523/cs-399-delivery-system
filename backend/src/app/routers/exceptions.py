@@ -80,10 +80,13 @@ async def log_action(exception_id: int, body: CaseActionIn, user: User = Depends
     Customer service: `note` only, no status. Resolving needs an `outcome`,
     waiting needs `waiting_on`. Reopening (resolved -> in_progress) is manager-only.
     `scheduled_redelivery` on an order under review sends it back to auto-assign.
+    `confirmed_address` may carry a corrected `address` and `city` (a served city,
+    GET /api/cities) while the order is pending or under review: the order's route
+    and state follow the city, in the same batch.
     """
     moment = now()
     await workspace.act(db, exception_id, user, body.action_type, body.note, body.status, body.outcome,
-                        body.waiting_on, body.version, moment)
+                        body.waiting_on, body.version, moment, address=body.address, city=body.city)
     return await workspace.detail(db, exception_id, user, moment)
 
 

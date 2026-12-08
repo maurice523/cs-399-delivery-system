@@ -11,6 +11,10 @@ columns, in any order (extra columns are ignored):
   carrier's route: fleet orders' events come from the driver app.
 - `cs_ticket` rows: `event_type` `customer_contact` or `customer_complaint`, the
   customer's words in `note` (1-2000 characters), and a `ticket_category`.
+- No row changes an order's deadline (`promised_by`): it is the customer's
+  promise. A `delay_reported` with a new ETA in its note opens or updates the
+  case, and the delay shows in the case's score instead. Rows name a tracking
+  number, so they inherit the order's route; no route or city columns.
 - `occurred_at`: ISO 8601 with a time, e.g. 2026-11-30T14:05:00Z. Without an
   offset it is read as US Eastern (the company's clock). Not in the future (5
   minutes of clock slack), not more than a year ago.

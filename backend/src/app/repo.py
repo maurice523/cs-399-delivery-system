@@ -20,8 +20,9 @@ DRIVER_COLUMNS = """
 # --- Reads -------------------------------------------------------------------
 
 
-# Orders our own drivers carry: no route yet (straight from the store), or a
-# route run by the company fleet. Orders on a contract carrier's route are
+# Orders our own drivers carry: a route run by the company fleet, or no route
+# (orders from before migration 0007 whose city we don't serve; every new order
+# has one, from its city). Orders on a contract carrier's route are
 # carried by that carrier, so auto-assign and the order board leave them out.
 FLEET_ORDER = (
     "(o.route_id IS NULL OR o.route_id IN"
@@ -213,6 +214,70 @@ async def get_customer(db: Database, customer_id: int) -> dict | None:
     return await db.first("SELECT * FROM customers WHERE id = ?", (customer_id,))
 
 
+# A phone number with its punctuation taken out (the intake allows digits, spaces, + - ( )).
+PHONE_DIGITS_SQL = (
+    "replace(replace(replace(replace(replace(replace({col}, ' ', ''), '-', ''), '(', ''), ')', ''), '+', ''), '.', '')"
+)
+
+
+def phone_keys(digits: str) -> tuple[str, str]:
+    """The two stored spellings a US number may have, digits only: with and without the
+    leading country code 1. `digits` is services.phone_digits' answer (no leading 1)."""
+    return (digits, "1" + digits) if len(digits) == 10 else (digits, digits)
+
+
+async def customer_by_phone(db: Database, digits: str) -> dict | None:
+    """The oldest customer whose phone has these digits (see phone_keys)."""
+    return await db.first(
+        f"SELECT * FROM customers WHERE {PHONE_DIGITS_SQL.format(col='phone')} IN (?, ?) ORDER BY id LIMIT 1",
+        phone_keys(digits),
+    )
+
+
+def insert_customer_unless_phone_known(name: str, phone: str, digits: str, segment: str = "occasional") -> Stmt:
+    """A new customer for a store order, unless one with this phone exists by the time the
+    batch runs (so two orders racing from the same new customer make one record)."""
+    return Stmt(
+        "INSERT INTO customers (name, phone, segment) SELECT ?, ?, ?"
+        f" WHERE NOT EXISTS (SELECT 1 FROM customers WHERE {PHONE_DIGITS_SQL.format(col='phone')} IN (?, ?))",
+        (name, phone, segment, *phone_keys(digits)),
+    )
+
+
+# --- Places ------------------------------------------------------------------------
+#
+# route_cities (migration 0007) lists every city we serve with its route's code.
+# Joined to routes for the route id and state, and to carriers for who drives it.
+
+_SERVED_CITY_SQL = (
+    "SELECT rc.city, r.id AS route_id, r.code AS route_code, r.state,"
+    " c.name AS carrier_name, c.kind AS carrier_kind"
+    " FROM route_cities rc JOIN routes r ON r.code = rc.route_code JOIN carriers c ON c.id = r.carrier_id"
+)
+
+
+async def served_city(db: Database, city: str) -> dict | None:
+    """The served city with this name (any case), with its route, state and carrier. None if we don't serve it."""
+    return await db.first(_SERVED_CITY_SQL + " WHERE rc.city = ?", (city,))
+
+
+async def served_cities(db: Database) -> list[dict]:
+    """Every served city with its route, state and carrier, by state and then city."""
+    return await db.all(_SERVED_CITY_SQL + " ORDER BY r.state, rc.city")
+
+
+async def held_routes(db: Database) -> dict[int, set[int]]:
+    """The routes each driver holds assigned (not yet started) orders on: driver id -> route ids."""
+    rows = await db.all(
+        "SELECT DISTINCT a.driver_id, o.route_id FROM assigned_orders a JOIN orders o ON o.id = a.order_id"
+        " WHERE a.is_active = 1 AND o.status = 'assigned' AND o.route_id IS NOT NULL"
+    )
+    held: dict[int, set[int]] = {}
+    for row in rows:
+        held.setdefault(row["driver_id"], set()).add(row["route_id"])
+    return held
+
+
 async def list_customers(db: Database) -> list[dict]:
     """Every customer, key accounts first, then business, then occasional; by name within each."""
     return await db.all(
@@ -258,8 +323,10 @@ async def delay_candidates(db: Database, now: str) -> list[dict]:
 #                   sender, credited...): NULL.
 #   waiting_since   when the case last went to waiting
 #   logged_actions  every action type in its history, comma-separated
+#   had_failed_delivery  1 if a driver ever reported the order Not delivered (REDELIVERY)
 _CASE_COLUMNS = (
     "e.*,"
+    f" {REDELIVERY} AS had_failed_delivery,"
     " o.tracking_number, o.status AS order_status, o.promised_by, o.city, o.state,"
     " o.customer_id, COALESCE(c.name, o.customer_name) AS customer_name, c.segment,"
     " COALESCE(c.phone, o.customer_phone) AS customer_phone,"
@@ -468,13 +535,23 @@ def insert_driver(
     )
 
 
-def insert_order(order: dict, now: str) -> Stmt:
-    """`order` holds the customer fields plus tracking_number; status starts pending."""
+def insert_order(order: dict, now: str, customer_phone_digits: str | None = None) -> Stmt:
+    """`order` holds the customer fields plus tracking_number; status starts pending.
+
+    `customer_phone_digits`: link the order to the customer with this phone, looked up
+    when the batch runs (after insert_customer_unless_phone_known in the same batch),
+    instead of order["customer_id"].
+    """
+    customer_sql, customer_params = "?", (order.get("customer_id"),)
+    if customer_phone_digits is not None:
+        customer_sql = (f"(SELECT id FROM customers WHERE {PHONE_DIGITS_SQL.format(col='phone')} IN (?, ?)"
+                        " ORDER BY id LIMIT 1)")
+        customer_params = phone_keys(customer_phone_digits)
     return Stmt(
         "INSERT INTO orders (tracking_number, customer_name, customer_phone, address, city,"
         " package_description, weight_kg, status, created_at, updated_at,"
         " customer_id, route_id, state, promised_by)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)",
+        f" VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, {customer_sql}, ?, ?, ?)",
         (
             order["tracking_number"],
             order["customer_name"],
@@ -485,11 +562,20 @@ def insert_order(order: dict, now: str) -> Stmt:
             order["weight_kg"],
             order.get("created_at", now),
             order.get("created_at", now),
-            order.get("customer_id"),
+            *customer_params,
             order.get("route_id"),
             order.get("state"),
             order.get("promised_by"),
         ),
+    )
+
+
+def correct_address(order_id: int, address: str, city: str, route_id: int, state: str, now: str) -> Stmt:
+    """A corrected delivery address: the street, the city, and the route and state that come
+    with it. Put require_order_status first: only a pending or held order may move."""
+    return Stmt(
+        "UPDATE orders SET address = ?, city = ?, route_id = ?, state = ?, updated_at = ? WHERE id = ?",
+        (address, city, route_id, state, now, order_id),
     )
 
 

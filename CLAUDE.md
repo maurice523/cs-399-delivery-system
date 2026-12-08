@@ -142,8 +142,9 @@ A stale version gets a 409 with `code: "version_conflict"`, saying who changed t
 - No Faker in the Worker: "Reset Seed Data" runs there.
 
 **Test fixtures:**
-- `empty_db`: migrated, no data.
-- `fleet_db`: people only.
+- `empty_db`: migrated, no data (but `route_cities`, which migration 0007 fills).
+- `people_db`: people only.
+- `fleet_db`: people plus customers, carriers and routes, no orders. The intake turns down a city that isn't in `route_cities`, so test orders use served cities (`tests/helpers.order_fields` uses Newark).
 - `db`: fully seeded.
 - `tests/helpers.live_counts` counts only the live demo orders, not the history.
 

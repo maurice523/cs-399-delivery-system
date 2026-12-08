@@ -24,11 +24,12 @@ def live_counts(db) -> dict[str, int]:
 
 
 def order_fields(**overrides) -> dict:
+    """A store order in Newark (NJ-7, a fleet route)."""
     return {
         "customer_name": "Test Customer",
         "customer_phone": "+1 555-0100",
         "address": "1 Main St",
-        "city": "Springfield",
+        "city": "Newark",
         "package_description": "Books",
         "weight_kg": 1.5,
         **overrides,

@@ -130,7 +130,8 @@ def test_customer_service_can_read_and_add_notes(lena, db, fresh):
     body = page(lena, fresh["id"])
     assert body["permissions"] == {"can_assign": False, "can_take": False, "can_change_type": False,
                                    "can_reopen": False, "statuses": [], "action_types": ["note"],
-                                   "outcomes": [], "can_analyze": False, "can_send_update": True}
+                                   "outcomes": [], "can_analyze": False, "can_send_update": True,
+                                   "can_correct_address": False}
     response = act(lena, fresh["id"], 1, action_type="note", note="Customer called: home after 3 PM.")
     assert response.status_code == 200, response.text
     assert response.json()["version"] == 2

@@ -163,7 +163,6 @@ def small_db(fleet_db):
     7      NJ-12  Camden       occasional  Fri Nov 20      5 missed_pickup (Fri 2 PM, 24h): only in 30 days
     8      none   Springfield  none        today           6 other, resolved today (1.5h)
     """
-    sync_db(fleet_db).batch(seed_history.insert_stmts(seed_history.reference_rows()))
     orders = [
         *[(PA3, "Allentown", "PA", KEY, "2026-11-27T15:00:00Z")] * 4,
         *[(NJ7, "Elizabeth", "NJ", BUSINESS, "2026-11-30T14:00:00Z")] * 2,
@@ -357,9 +356,9 @@ def test_summary_defaults_to_30_days(manager):
 # --- An empty database ----------------------------------------------------------------------------
 
 
-def test_empty_database(fleet_db, make_client):
+def test_empty_database(people_db, make_client):
     """No orders, cases, carriers or routes: zeros and nulls, never a division by zero."""
-    client = log_in(make_client(fleet_db), "jamal@demo.test")
+    client = log_in(make_client(people_db), "jamal@demo.test")
     for days in (7, 30):
         body = client.get("/api/analytics/summary", params={"days": days})
         assert body.status_code == 200, body.text

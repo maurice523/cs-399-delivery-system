@@ -552,6 +552,50 @@ describe('Case page', () => {
     expect(view.q('#action-note').value).toBe('Hello')
   })
 
+  it('corrects the address from the served cities when confirming it', async () => {
+    const CITIES = [
+      { city: 'Allentown', state: 'PA', route_code: 'PA-3', carrier_name: 'Keystone Freight', carrier_kind: 'contract' },
+      { city: 'Edison', state: 'NJ', route_code: 'NJ-3', carrier_name: 'RouteWise Fleet', carrier_kind: 'company' },
+    ]
+    const held = damagedCase({
+      permissions: { ...PERMISSIONS.dispatcher, can_correct_address: true },
+      order: { ...damagedCase().order, status: 'under-review', delivered_at: null },
+    })
+    const server = caseServer(USERS.dana, held, {
+      onAction: (body, current) => {
+        if (!body.address) return null
+        server.state.case = {
+          ...current,
+          version: current.version + 1,
+          route: { code: 'NJ-3', carrier: 'RouteWise Fleet', carrier_kind: 'company' },
+          order: { ...current.order, address: body.address, city: body.city, state: 'NJ' },
+        }
+        return reply(server.state.case)
+      },
+    })
+    const handle = server.getMockImplementation()
+    server.mockImplementation(async (url, options) =>
+      String(url) === '/api/cities' ? reply(CITIES) : handle(url, options),
+    )
+    const view = await mountApp('/cases/83', server)
+    await fill(view.q('#action-type'), 'confirmed_address')
+    const toggle = view.q('.address-toggle input')
+    expect(toggle.checked).toBe(false)
+    await view.click(toggle)
+    // starts from the order's address; the cities come grouped by state
+    expect(view.q('#action-address').value).toBe('176 Hamilton Ave')
+    expect(view.q('#action-city').value).toBe('Allentown')
+    expect(view.qa('#action-city optgroup').map((g) => g.label)).toEqual(['PA', 'NJ'])
+
+    await fill(view.q('#action-address'), '40 Oak Ave ')
+    await fill(view.q('#action-city'), 'Edison')
+    await submit(form(view))
+    expect(server.sent('POST', '/api/exceptions/83/actions').map((c) => c.body)).toEqual([
+      { action_type: 'confirmed_address', note: null, status: null, outcome: null, waiting_on: null, version: 3, address: '40 Oak Ave', city: 'Edison' },
+    ])
+    expect(view.banners()).toContain('ok: Logged: confirmed the address. The order now goes to 40 Oak Ave, Edison (route NJ-3).')
+  })
+
   it('says so when the case does not exist', async () => {
     const view = await mountApp('/cases/999', caseServer(USERS.dana, damagedCase()))
     expect(view.banners()).toEqual(['error: Not found'])

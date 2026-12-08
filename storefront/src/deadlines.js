@@ -73,12 +73,23 @@ export function deadlinePresets(now = new Date()) {
   return presets
 }
 
+// How far ahead a deadline may be: the API turns down anything later (schemas.MAX_PROMISE_DAYS).
+export const MAX_DAYS = 30
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** The latest deadline the API takes, as of `now`. */
+export function latestDeadline(now = new Date()) {
+  return new Date(now.getTime() + MAX_DAYS * DAY_MS)
+}
+
 /** Problem with a custom deadline typed into a datetime-local field (browser time), or null. */
 export function checkCustomDeadline(value, now = new Date()) {
   if (!value) return 'Pick a date and time.'
   const at = new Date(value)
   if (Number.isNaN(at.getTime())) return 'Pick a date and time.'
   if (at.getTime() <= now.getTime() + 5 * 60 * 1000) return 'Pick a time at least 5 minutes from now.'
+  // A minute of slack, so a time picked right at the limit isn't refused by the time it arrives.
+  if (at.getTime() > latestDeadline(now).getTime() - 60 * 1000) return `Pick a time within ${MAX_DAYS} days.`
   return null
 }
 

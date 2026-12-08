@@ -27,12 +27,20 @@ def test_seed_live_orders_are_12_assigned_and_8_pending(db):
     assert [d["assigned_count"] for d in repo.drivers_with_load(db)] == [3, 3, 3, 3]
 
 
-def test_live_orders_with_the_earliest_deadlines_are_assigned_first(db):
+def test_live_orders_are_assigned_in_line_and_grouped_by_route(db):
     orders = live_orders(db)
     assert [o["tracking_number"] for o in orders] == list(DEMO_TRACKING)
     in_line = sorted(orders, key=lambda o: (o["promised_by"], o["created_at"], o["id"]))  # repo.PENDING_LINE
-    assert all(o["status"] == "assigned" for o in in_line[:12])
-    assert all(o["status"] == "pending" for o in in_line[12:])
+    assert in_line[0]["status"] == "assigned"
+    # Each driver's run is one route (the four fleet routes, one driver each) ...
+    runs = {d["id"]: {o["route_id"] for o in repo.driver_orders(db, d["id"], "assigned")}
+            for d in repo.drivers_with_load(db)}
+    assert all(len(routes) == 1 for routes in runs.values())
+    assert len(set().union(*runs.values())) == 4
+    # ... and within a route, the orders that got a driver are the first ones in line.
+    for route in {o["route_id"] for o in orders}:
+        statuses = [o["status"] for o in in_line if o["route_id"] == route]
+        assert statuses == sorted(statuses)  # "assigned" before "pending"
 
 
 def test_live_orders_have_a_customer_a_fleet_route_and_a_deadline(db):

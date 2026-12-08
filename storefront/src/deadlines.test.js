@@ -6,6 +6,7 @@ import {
   deadlinePresets,
   easternParts,
   easternTime,
+  latestDeadline,
   nextBusinessDay5pm,
   today5pm,
 } from './deadlines.js'
@@ -53,4 +54,22 @@ test('a custom deadline must be a real time in the future', () => {
   assert.match(checkCustomDeadline('2026-12-03T15:01:00Z', now), /at least 5 minutes/)
   assert.match(checkCustomDeadline('2020-01-01T10:00:00Z', now), /at least 5 minutes/)
   assert.equal(checkCustomDeadline('2026-12-03T18:00:00Z', now), null)
+})
+
+test('a custom deadline must be within 30 days, like the API', () => {
+  const now = at('2026-12-03T15:00:00Z')
+  assert.equal(latestDeadline(now).toISOString(), '2027-01-02T15:00:00.000Z')
+  assert.equal(checkCustomDeadline('2027-01-02T14:00:00Z', now), null) // 29 days 23 hours
+  assert.match(checkCustomDeadline('2027-01-02T15:00:00Z', now), /within 30 days/)
+  assert.match(checkCustomDeadline('2027-03-01T15:00:00Z', now), /within 30 days/)
+})
+
+test('every preset is within the 30-day bound, whatever the day', () => {
+  for (let day = 0; day < 14; day++) {
+    const now = new Date(Date.UTC(2026, 11, 1 + day, 3 + day))
+    for (const p of deadlinePresets(now)) {
+      const when = p.at || p.shows
+      assert.ok(when > now && when <= latestDeadline(now), `${p.id} on ${now.toISOString()}`)
+    }
+  }
 })

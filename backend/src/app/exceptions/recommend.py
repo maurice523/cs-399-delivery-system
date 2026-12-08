@@ -8,8 +8,16 @@ edits it if they like, and submits.
 The rules, first match wins:
 
 1. resolved                 nothing to do
-2. delivered                the goods arrived (not on a damaged case): resolve
-                            with the outcome that fits the type
+2. delivered                the goods arrived (not on a damaged case: its reship or
+                            credit flow goes on): resolve with the outcome that fits
+                            the type. "Redelivered" (and "address corrected") only
+                            when there was a redelivery: a failed delivery, or one
+                            scheduled on the case.
+   delivered_first_time     the goods arrived on the first attempt, with no failure
+                            and no redelivery, on a failed attempt, wrong address,
+                            refused or other case (a customer's ticket, usually):
+                            call the customer about the complaint, then
+   delivered_first_time.called  resolve as no action needed (or issue a credit)
 3. waiting on the customer  over 4h: the type's escalation (the plan's second column);
                             under 4h: wait, and log their reply when it comes
 4. waiting on the carrier   follow up with the carrier
@@ -22,7 +30,7 @@ The rules, first match wins:
 
 Works on a case row from repo.queue_cases / repo.get_case (it needs status,
 type, outcome, order_status, delivered_at, promised_by, waiting_on,
-waiting_since, logged_actions and carrier_kind).
+waiting_since, logged_actions, had_failed_delivery and carrier_kind).
 """
 
 from datetime import datetime
@@ -138,6 +146,38 @@ def logged(case: dict) -> set[str]:
     return set(value.split(",")) if isinstance(value, str) else set(value)
 
 
+# Types whose delivered outcome is about timing, not a second attempt.
+TIMING_TYPES = ("delay", "missed_pickup")
+
+
+def was_redelivered(case: dict) -> bool:
+    """The goods reached the customer on a later attempt: a driver reported a failed
+    delivery, or a redelivery was scheduled on the case."""
+    return bool(case.get("had_failed_delivery")) or "scheduled_redelivery" in logged(case)
+
+
+def delivered_first_time(case: dict) -> tuple[str, dict, str]:
+    """(rule, step, why) for a case whose order arrived on the first attempt although
+    the case is about a failure (a customer's ticket, usually). Not "redelivered":
+    nothing was delivered twice. Check with the customer first, then close it."""
+    label = TYPE_LABELS[case["type"]].lower()
+    settle = resolve("no_action_needed", "Delivered on the first attempt; nothing else to do.")
+    if "called_customer" in logged(case):
+        return ("delivered_first_time.called",
+                step("Resolve as no action needed", settle,
+                     alternatives=[{"action": "Issue a credit",
+                                    "prefill": resolve("credited", "Credit issued for the trouble.", "issued_credit")}]),
+                "The order was delivered on the first attempt and the customer has been called.")
+    status = "in_progress" if case["status"] in ("open", "waiting") else None
+    call = prefill("called_customer", "Called the customer: the order was delivered on the first attempt.",
+                   status=status)
+    return ("delivered_first_time",
+            step("Call the customer: the order was delivered on the first attempt", call,
+                 alternatives=[{"action": "Resolve as no action needed", "prefill": settle}]),
+            f"The order was delivered on the first attempt, with no failed delivery or redelivery, so this"
+            f" {label} case needs checking with the customer before it is closed.")
+
+
 def recommend(case: dict, now: datetime, can_own: bool = True) -> dict:
     """{rule, action, why, customer_update, prefill, alternatives} for this case now.
 
@@ -156,6 +196,8 @@ def recommend(case: dict, now: datetime, can_own: bool = True) -> dict:
                       "The case is closed. A manager can reopen it if something new comes up.")
 
     if case.get("order_status") == "completed" and case.get("delivered_at") and case_type != "damaged":
+        if case_type not in TIMING_TYPES and not was_redelivered(case):
+            return result(*delivered_first_time(case))
         outcome = delivered_outcome(case)
         return result("delivered", step(f"Resolve as {OUTCOME_LABELS[outcome].lower()}",
                                         resolve(outcome, f"Goods delivered; resolved as {OUTCOME_LABELS[outcome].lower()}.")),

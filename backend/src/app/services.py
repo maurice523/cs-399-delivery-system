@@ -40,33 +40,80 @@ def is_free(driver: dict) -> bool:
     return not driver["on_run"] and driver["out_count"] == 0 and driver["assigned_count"] < driver["max_orders"]
 
 
-def plan_auto_assignments(pending: list[dict], drivers: list[dict]) -> list[tuple[int, int]]:
+def plan_auto_assignments(pending: list[dict], drivers: list[dict],
+                          held: dict[int, set[int]] | None = None) -> list[tuple[int, int]]:
     """Pair pending orders, in line (repo.pending_orders: redeliveries first, then
-    the earliest deadline, then the oldest), with free drivers.
+    the earliest deadline, then the oldest), with free drivers, keeping each
+    driver's orders on one route where the line allows.
 
-    Free drivers are those `is_free` accepts. Each order goes to the free driver with the
-    fewest orders; ties go to the lowest driver id.
+    `held`: the routes each driver already holds orders on (repo.held_routes).
+    Free drivers are those `is_free` accepts. Repeatedly:
+
+    1. The most urgent order not yet placed picks the driver: a free driver who
+       already holds orders on its route, else the free driver with the fewest
+       orders (ties: the lowest id among them).
+    2. That driver's remaining slots fill with the same route's orders, in line.
+    3. Once the route has nothing left, the next order in line picks a driver
+       the same way, so a driver with room takes another route's orders only
+       when no driver holds that route and they have the fewest orders. Nobody
+       sits half-empty while orders wait.
+
+    Redeliveries are placed before any other order (step 2 doesn't jump an
+    ordinary order on the same route ahead of a redelivery on another), so the
+    line's first rule holds. An order with no route (from before every order had
+    one) groups with nothing and goes, in line, to the driver with the fewest orders.
     """
+    held = {driver_id: set(routes) for driver_id, routes in (held or {}).items()}
     load = {d["id"]: d["assigned_count"] for d in drivers if is_free(d)}
     capacity = {d["id"]: d["max_orders"] for d in drivers}
     pairs = []
-    for order in pending:
-        if not load:
-            break
-        driver_id = min(load, key=lambda i: (load[i], i))
+
+    def give(order: dict, driver_id: int) -> None:
         pairs.append((order["id"], driver_id))
+        if order.get("route_id") is not None:
+            held.setdefault(driver_id, set()).add(order["route_id"])
         load[driver_id] += 1
         if load[driver_id] >= capacity[driver_id]:
             del load[driver_id]
+
+    redeliveries = [o for o in pending if o.get("is_redelivery")]
+    others = [o for o in pending if not o.get("is_redelivery")]
+    for waiting in (redeliveries, others):
+        while waiting and load:
+            order = waiting.pop(0)
+            route = order.get("route_id")
+            on_route = [i for i in load if route is not None and route in held.get(i, ())]
+            driver_id = min(on_route or load, key=lambda i: (load[i], i))
+            give(order, driver_id)
+            if route is None:
+                continue
+            for same in [o for o in waiting if o.get("route_id") == route]:
+                if driver_id not in load:
+                    break
+                waiting.remove(same)
+                give(same, driver_id)
     return pairs
 
 
-def plan_swaps(waiting: list[dict], candidates: list[dict]) -> list[tuple[dict, dict]]:
+def plan_swaps(waiting: list[dict], candidates: list[dict],
+               held: dict[int, set[int]] | None = None) -> list[tuple[dict, dict]]:
     """Redeliveries no free driver could take, paired (in line) with the order whose
-    slot each one takes: `candidates` from repo.swap_candidates, least urgent first,
-    each used once. Candidates are never redeliveries, so no redelivery is bumped
-    for another, and a swap leaves the driver's count as it was."""
-    return list(zip(waiting, candidates))
+    slot each one takes. `candidates` come from repo.swap_candidates, least urgent
+    first, and each is used once. A redelivery takes the least urgent candidate held
+    by a driver who already holds orders on its route (`held`, repo.held_routes),
+    else the least urgent candidate overall. Candidates are never redeliveries, so
+    no redelivery is bumped for another, and a swap leaves the driver's count as it was."""
+    held = held or {}
+    left = list(candidates)
+    pairs = []
+    for order in waiting:
+        if not left:
+            break
+        route = order.get("route_id")
+        bumped = next((c for c in left if route is not None and route in held.get(c["driver_id"], ())), left[0])
+        left.remove(bumped)
+        pairs.append((order, bumped))
+    return pairs
 
 
 def swap_notes(order: dict, bumped: dict) -> tuple[str, str]:
@@ -77,7 +124,8 @@ def swap_notes(order: dict, bumped: dict) -> tuple[str, str]:
 
 
 async def auto_assign(db: Database, swap: bool = False) -> int:
-    """Assign as many pending orders as free drivers can take. Returns how many.
+    """Assign as many pending orders as free drivers can take, grouped by route
+    (plan_auto_assignments). Returns how many.
 
     With `swap` (after a redelivery is sent back to dispatch), a redelivery that
     no free driver can take also takes the slot of the least urgent order held by
@@ -87,13 +135,14 @@ async def auto_assign(db: Database, swap: bool = False) -> int:
     """
     for _ in range(AUTO_ASSIGN_ATTEMPTS):
         pending = await repo.pending_orders(db)
-        pairs = plan_auto_assignments(pending, await repo.drivers_with_load(db))
+        held = await repo.held_routes(db)
+        pairs = plan_auto_assignments(pending, await repo.drivers_with_load(db), held)
         swaps = []
         if swap:
             paired = {order_id for order_id, _ in pairs}
             waiting = [o for o in pending if o["is_redelivery"] and o["id"] not in paired]
             if waiting:
-                swaps = plan_swaps(waiting, await repo.swap_candidates(db))
+                swaps = plan_swaps(waiting, await repo.swap_candidates(db), held)
         if not pairs and not swaps:
             return 0
         now = now_iso()
@@ -134,27 +183,72 @@ async def _driver(db: Database, driver_id: int) -> dict:
     return driver
 
 
+class UnservedCity(Exception):
+    """The city isn't one we deliver to (not in route_cities). The intake answers 422."""
+
+    def __init__(self, city: str):
+        super().__init__(f"We don't deliver to {city} yet")
+        self.city = city
+
+
+def clean_city(city: str) -> str:
+    """Trimmed, with runs of spaces made one: "  New   Brunswick " -> "New Brunswick"."""
+    return " ".join(city.split())
+
+
+def phone_digits(phone: str) -> str:
+    """The phone's digits, without a US country code: "+1 (609) 555-0100" -> "6095550100"."""
+    digits = "".join(ch for ch in phone if ch.isdigit())
+    return digits[1:] if len(digits) == 11 and digits.startswith("1") else digits
+
+
+async def place_for(db: Database, city: str) -> dict:
+    """The served city (repo.served_city: canonical spelling, route, state, carrier) for a
+    city as someone typed it, matched case-insensitively. UnservedCity if we don't serve it."""
+    place = await repo.served_city(db, clean_city(city))
+    if place is None:
+        raise UnservedCity(clean_city(city))
+    return place
+
+
 async def create_order(db: Database, fields: dict) -> dict:
     """Store a new pending order (the store's intake) and its order_placed event, then auto-assign.
 
     `fields` holds the six customer fields, plus an optional customer_id and
-    promised_by (an aware datetime). Without a deadline the order is due at 5 PM
-    Eastern on the next business day. Tracking number and status are ours.
+    promised_by (an aware datetime). Tracking number and status are ours, and so are:
+
+    - the place: the city must be one we serve (UnservedCity otherwise); the
+      order is stored with its canonical spelling, and gets the city's route
+      and the route's state. A contract carrier's city stays with that carrier.
+    - the deadline: without one, the order is due at 5 PM Eastern on the next
+      business day, so no store order goes without.
+    - the customer: without a customer_id, the customer with the same phone
+      (digits only), or else a new `occasional` customer, made in the same batch.
+
+    Returns the order with its route_code, carrier_name, carrier_kind and segment.
     """
+    place = await place_for(db, fields["city"])
     now = datetime.now(timezone.utc)
     promised_by = fields.get("promised_by") or next_business_day_deadline(now)
-    fields = {**fields, "promised_by": to_iso(promised_by)}
+    fields = {**fields, "promised_by": to_iso(promised_by), "city": place["city"],
+              "route_id": place["route_id"], "state": place["state"]}
+    customer_stmts, digits = [], None
+    if fields.get("customer_id") is None:
+        digits = phone_digits(fields["customer_phone"])
+        customer_stmts = [repo.insert_customer_unless_phone_known(fields["customer_name"], fields["customer_phone"],
+                                                                  digits)]
     for _ in range(TRACKING_ATTEMPTS):
         order = {**fields, "tracking_number": new_tracking_number()}
         try:
             result = (
                 await db.batch(
-                    [
-                        repo.insert_order(order, to_iso(now)),
+                    customer_stmts
+                    + [
+                        repo.insert_order(order, to_iso(now), digits),
                         repo.insert_event_for_tracking(order["tracking_number"], "store", "order_placed", to_iso(now)),
                     ]
                 )
-            )[0]
+            )[len(customer_stmts)]
             break
         except ConflictError as exc:
             if "orders.tracking_number" not in str(exc):
@@ -162,7 +256,10 @@ async def create_order(db: Database, fields: dict) -> dict:
     else:
         raise ConflictError("could not create a unique tracking number; try again")
     await auto_assign(db)
-    return await repo.get_order(db, result.last_row_id)
+    created = await repo.get_order(db, result.last_row_id)
+    customer = await repo.get_customer(db, created["customer_id"]) if created["customer_id"] else None
+    return {**created, "route_code": place["route_code"], "carrier_name": place["carrier_name"],
+            "carrier_kind": place["carrier_kind"], "segment": customer["segment"] if customer else None}
 
 
 async def assign_order(db: Database, order_id: int, driver_id: int) -> dict:

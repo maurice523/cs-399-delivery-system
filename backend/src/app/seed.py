@@ -33,6 +33,9 @@ RANDOM_SEED = 399
 DRIVER_COUNT = 4
 MAX_ORDERS_PER_DRIVER = 3
 
+# Reference rows a migration inserts itself (on D1 too), so the seed SQL leaves them out.
+MIGRATION_ROWS = ('INSERT INTO "route_cities"',)
+
 VEHICLES = ["Ford Transit", "Mercedes Sprinter", "Ram ProMaster", "Nissan NV200", "Chevy Express"]
 
 def fake_phone(rng: random.Random) -> str:
@@ -105,7 +108,9 @@ async def write_sql(path: str, manager_email: str, driver_emails: list[str], pas
         db.migrate()
         await seed(db, password, manager_email, driver_emails)
         with closing(sqlite3.connect(db.path)) as conn:
-            lines = [line for line in conn.iterdump() if line.startswith("INSERT INTO") and "d1_migrations" not in line]
+            lines = [line for line in conn.iterdump()
+                     if line.startswith("INSERT INTO") and "d1_migrations" not in line
+                     and not line.startswith(MIGRATION_ROWS)]
     # Parents before children, so foreign keys hold while the rows go in.
     table_order = [
         "staff", "drivers", "customers", "carriers", "routes", "orders", "assigned_orders", "deliveries",

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { checkCustomDeadline, deadlinePresets, showEastern, toLocalInput } from './deadlines.js'
+import { citiesByState, stateName } from './cities.js'
+import { checkCustomDeadline, deadlinePresets, latestDeadline, showEastern, toLocalInput } from './deadlines.js'
 
 // Stands in for an online shop. It does one thing: send a new order to Routewise.
 // Same-origin by default; set VITE_API_BASE_URL when the API is on another domain.
@@ -25,7 +26,8 @@ const FIELDS = [
     check: (v) => (/^[0-9 +()-]{7,20}$/.test(v) ? null : 'Use 7 to 20 digits, spaces, + - ( ).'),
   },
   { name: 'address', label: 'Street address', autoComplete: 'street-address', check: between(5, 200, 'Address') },
-  { name: 'city', label: 'City', autoComplete: 'address-level2', check: between(2, 100, 'City') },
+  // A list of the cities Routewise serves (a text box only if the list can't be loaded).
+  { name: 'city', label: 'City', autoComplete: 'address-level2', check: (v) => (v.length >= 2 ? null : 'Pick the delivery city.') },
   { name: 'package_description', label: 'What is in the package?', check: between(2, 200, 'Description') },
   {
     name: 'weight_kg',
@@ -39,11 +41,12 @@ const FIELDS = [
 const EMPTY = Object.fromEntries(FIELDS.map((f) => [f.name, '']))
 
 const pick = (list) => list[Math.floor(Math.random() * list.length)]
-function sampleOrder() {
+// `cities`: the served cities from the API (a few of them if it couldn't be loaded).
+function sampleOrder(served) {
   const first = ['Maya', 'Omar', 'Priya', 'Lucas', 'Aiko', 'Nora', 'Tomás', 'Zainab']
   const last = ['Reyes', 'Haddad', 'Patel', 'Novak', 'Tanaka', 'Okafor', 'Lindqvist', 'Brooks']
   const streets = ['Maple St', 'Harbor Rd', 'Elm Ave', 'Cedar Ln', 'Park Blvd', 'Mill Rd', 'Oak Dr']
-  const cities = ['Allentown', 'Newark', 'Elizabeth', 'Trenton', 'Philadelphia', 'Cherry Hill', 'Yonkers']
+  const cities = served?.length ? served.map((c) => c.city) : ['Newark', 'Philadelphia', 'Yonkers']
   const things = ['Running shoes', 'Desk lamp', 'Board game', 'Coffee beans', 'Phone case', 'Houseplant', 'Yoga mat', 'Books']
   return {
     customer_name: `${pick(first)} ${pick(last)}`,
@@ -89,9 +92,9 @@ function CustomerPicker({ customers, loadError, value, onChange, error }) {
             the customer&apos;s account.
           </>
         ) : loadError ? (
-          "Saved customers couldn't be loaded, so this is a guest order."
+          "Saved customers couldn't be loaded. A new customer gets an account from their phone number."
         ) : (
-          'A guest order has no customer account, so it has no segment.'
+          'A new customer gets an account from their phone number (an occasional customer), or joins the account that has it.'
         )}
       </p>
       {error && <p className="error">{error}</p>}
@@ -125,6 +128,7 @@ function DeadlinePicker({ now, choice, onChoice, custom, onCustom, error }) {
           name="deadline_custom"
           value={custom}
           min={toLocalInput(now)}
+          max={toLocalInput(latestDeadline(now))}
           onChange={(e) => onCustom(e.target.value)}
           aria-invalid={Boolean(error)}
         />
@@ -135,6 +139,61 @@ function DeadlinePicker({ now, choice, onChoice, custom, onCustom, error }) {
         </p>
       )}
     </fieldset>
+  )
+}
+
+/** The city field: a list of the cities Routewise serves, by state; a text box if the list failed to load. */
+function CityField({ field, cities, loadError, value, error, onChange }) {
+  const describedBy = [error ? 'city-error' : null, 'city-note'].filter(Boolean).join(' ')
+  return (
+    <div className="field">
+      <label htmlFor="city">{field.label}</label>
+      {cities ? (
+        <select
+          id="city"
+          name="city"
+          autoComplete={field.autoComplete}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          aria-invalid={Boolean(error)}
+          aria-describedby={describedBy}
+        >
+          <option value="">Choose a city…</option>
+          {citiesByState(cities).map(([state, names]) => (
+            <optgroup key={state} label={stateName(state)}>
+              {names.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      ) : (
+        <input
+          id="city"
+          name="city"
+          type="text"
+          autoComplete={field.autoComplete}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          aria-invalid={Boolean(error)}
+          aria-describedby={describedBy}
+        />
+      )}
+      <p className="note" id="city-note">
+        {cities
+          ? 'We deliver to these cities only.'
+          : loadError
+            ? "The list of cities couldn't be loaded. Type the city; Routewise checks that it delivers there."
+            : 'Loading the cities we deliver to…'}
+      </p>
+      {error && (
+        <p className="error" id="city-error">
+          {error}
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -158,6 +217,8 @@ export default function App() {
   const [placed, setPlaced] = useState(null)
   const [customers, setCustomers] = useState(null)
   const [customersError, setCustomersError] = useState(false)
+  const [cities, setCities] = useState(null)
+  const [citiesError, setCitiesError] = useState(false)
   const [customerId, setCustomerId] = useState(GUEST)
   const [deadline, setDeadline] = useState('default')
   const [customDeadline, setCustomDeadline] = useState('')
@@ -171,6 +232,10 @@ export default function App() {
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((list) => live && setCustomers(list))
       .catch(() => live && setCustomersError(true))
+    fetch(`${BASE}/api/intake/cities`, { headers: KEY_HEADER })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((list) => live && setCities(list))
+      .catch(() => live && setCitiesError(true))
     return () => {
       live = false
     }
@@ -233,7 +298,7 @@ export default function App() {
       })
       const body = await response.json().catch(() => null)
       if (response.status === 201) {
-        setPlaced({ ...body, customer_name: payload.customer_name, segment: customer?.segment || null })
+        setPlaced({ ...body, customer_name: payload.customer_name })
         setCopied(false)
         setValues(EMPTY)
         setCustomerId(GUEST)
@@ -292,19 +357,23 @@ export default function App() {
               <dt>Customer</dt>
               <dd>
                 {placed.customer_name}{' '}
-                {placed.segment ? (
-                  <span className={`badge badge-${placed.segment}`}>{SEGMENTS[placed.segment]}</span>
-                ) : (
-                  <span className="muted">(guest)</span>
-                )}
+                {placed.segment && <span className={`badge badge-${placed.segment}`}>{SEGMENTS[placed.segment]}</span>}
               </dd>
             </div>
             <div>
-              <dt>Driver</dt>
+              <dt>Deliver to</dt>
               <dd>
-                {placed.status === 'assigned'
-                  ? 'A driver has been assigned to it.'
-                  : 'Waiting for a driver with room to take it.'}
+                {placed.city}, {placed.state} <span className="muted">(route {placed.route_code})</span>
+              </dd>
+            </div>
+            <div>
+              <dt>{placed.carrier_kind === 'contract' ? 'Carrier' : 'Driver'}</dt>
+              <dd>
+                {placed.carrier_kind === 'contract'
+                  ? `Delivered by our partner ${placed.carrier_name}.`
+                  : placed.status === 'assigned'
+                    ? 'A driver has been assigned to it.'
+                    : 'Waiting for a driver with room to take it.'}
               </dd>
             </div>
           </dl>
@@ -332,6 +401,19 @@ export default function App() {
           error={errors.customer}
         />
         {FIELDS.map((field) => {
+          if (field.name === 'city') {
+            return (
+              <CityField
+                key="city"
+                field={field}
+                cities={cities}
+                loadError={citiesError}
+                value={values.city}
+                error={errors.city}
+                onChange={(v) => set('city', v)}
+              />
+            )
+          }
           const fromAccount = Boolean(customer) && (field.name === 'customer_name' || (field.name === 'customer_phone' && customer.phone))
           return (
             <div className="field" key={field.name}>
@@ -389,7 +471,7 @@ export default function App() {
             disabled={busy}
             onClick={() => {
               // Keeps a chosen customer's name and phone; fills the rest.
-              const sample = sampleOrder()
+              const sample = sampleOrder(cities)
               setValues((v) => (customer ? { ...sample, customer_name: v.customer_name, customer_phone: v.customer_phone } : sample))
               setErrors({})
               setFormError(null)

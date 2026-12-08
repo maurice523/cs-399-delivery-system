@@ -66,8 +66,7 @@ def client(db, make_client):
 
 @pytest.fixture
 def places_db(fleet_db):
-    """Four free drivers, no orders, and the customers, carriers and routes."""
-    sync_db(fleet_db).batch(seed_history.insert_stmts(seed_history.reference_rows()))
+    """Four free drivers, no orders, and the customers, carriers and routes (fleet_db has them)."""
     return fleet_db
 
 
@@ -179,8 +178,8 @@ def test_driver_reports_damaged_and_the_case_is_queued(client, db):
 def test_a_damaged_report_tops_an_otherwise_calm_queue(places_db, make_client):
     client = make_client(places_db)
     calm = services.create_order(places_db, order_fields(customer_id=1))  # occasional, due next business day: driver 1
-    urgent = services.create_order(  # a key account, due in an hour: driver 2
-        places_db, order_fields(customer_id=22, promised_by=now() + timedelta(hours=1)))
+    urgent = services.create_order(  # a key account, due in an hour, another route: driver 2
+        places_db, order_fields(customer_id=22, city="Edison", promised_by=now() + timedelta(hours=1)))
     services.report_result(places_db, 1, out_for_delivery(places_db, 1)["id"], False, reason_code="nobody_home")
     services.report_result(places_db, 2, out_for_delivery(places_db, 2)["id"], False, reason_code="damaged")
     log_in(client, "jamal@demo.test")

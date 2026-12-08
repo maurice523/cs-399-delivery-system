@@ -231,7 +231,10 @@ def test_store_creates_an_order_without_logging_in(fleet_client, fleet_db):
     assert response.status_code == 201
     body = response.json()
     assert body["tracking_number"].startswith("TRK-") and body["status"] == "assigned"
-    assert set(body) == {"id", "tracking_number", "status", "promised_by"}
+    assert set(body) == {"id", "tracking_number", "status", "promised_by", "city", "state", "route_code",
+                         "carrier_kind", "carrier_name", "customer_id", "segment"}
+    assert (body["city"], body["state"], body["route_code"], body["carrier_kind"]) == ("Newark", "NJ", "NJ-7", "company")
+    assert body["segment"] == "occasional"  # a new customer, made from the phone number
     assert repo.get_order(fleet_db, body["id"])["customer_name"] == "Test Customer"
 
 
@@ -316,8 +319,8 @@ def test_store_lists_customers_key_accounts_first(client):
     assert lehigh == {"id": 22, "name": "Lehigh Valley Medical Supply", "segment": "key_account", "phone": "+1 610-555-0187"}
 
 
-def test_store_customer_list_is_empty_without_customers(fleet_client):
-    assert fleet_client.get("/api/intake/customers").json() == []
+def test_store_customer_list_is_empty_without_customers(people_db, make_client):
+    assert make_client(people_db).get("/api/intake/customers").json() == []
 
 
 def test_customer_list_needs_the_intake_key_when_configured(client, monkeypatch):
@@ -353,7 +356,7 @@ def test_database_refusals_show_a_generic_message(client, db, monkeypatch):
     log_in(client, "jamal@demo.test")
     pending = repo.pending_orders(db)[0]
     stale = dict(pending)
-    services.unassign_order(db, repo.list_orders(db, "assigned")[0]["id"])  # makes room on driver 1
+    services.unassign_order(db, repo.driver_orders(db, 1, "assigned")[0]["id"])  # makes room on driver 1
     services.assign_order(db, pending["id"], 1)
     monkeypatch.setattr(repo, "get_order", lambda database, order_id: stale)
     response = client.post(f"/api/orders/{pending['id']}/assign", json={"driver_id": 1})

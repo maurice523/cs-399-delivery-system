@@ -1,4 +1,15 @@
-import { FIELD_IDS, NOTE_MAX, actionLabel, isNoteOnly, statusOptionLabel, submitLabel, waitingOnLabel } from '../../cases/actionForm.js'
+import {
+  ADDRESS_MAX,
+  FIELD_IDS,
+  NOTE_MAX,
+  actionLabel,
+  citiesByState,
+  findCity,
+  isNoteOnly,
+  statusOptionLabel,
+  submitLabel,
+  waitingOnLabel,
+} from '../../cases/actionForm.js'
 import { CASE_STATUS_LABELS, OUTCOME_LABELS } from '../../cases/labels.js'
 
 function FieldError({ id, message }) {
@@ -14,11 +25,73 @@ function invalid(errors, name) {
   return errors[name] ? { 'aria-invalid': 'true', 'aria-describedby': `${FIELD_IDS[name]}-error` } : {}
 }
 
+function cityLabel(c) {
+  return c.carrier_kind === 'contract' ? `${c.city} · ${c.route_code} (${c.carrier_name})` : `${c.city} · ${c.route_code}`
+}
+
+/**
+ * "Confirmed the address" may also correct it: a street address and a served city (GET /api/cities).
+ * The order's route and state follow the city. Only while the order is pending or held under review.
+ */
+function AddressFix({ form, errors, permissions, cities, onChange }) {
+  if (!permissions.can_correct_address) {
+    return <p className="muted form-hint">The address can only be corrected while the order is pending or held under review.</p>
+  }
+  const known = !cities || findCity(cities, form.city) || !form.city
+  return (
+    <div className="field address-fix">
+      <label className="radio address-toggle">
+        <input type="checkbox" checked={Boolean(form.fix_address)} onChange={(e) => onChange('fix_address', e.target.checked)} />
+        Correct the address
+      </label>
+      {form.fix_address && (
+        <>
+          <div className="field">
+            <label htmlFor={FIELD_IDS.address}>Street address</label>
+            <input
+              id={FIELD_IDS.address}
+              type="text"
+              autoComplete="off"
+              value={form.address}
+              maxLength={ADDRESS_MAX + 20}
+              onChange={(e) => onChange('address', e.target.value)}
+              {...invalid(errors, 'address')}
+            />
+            <FieldError id={`${FIELD_IDS.address}-error`} message={errors.address} />
+          </div>
+          <div className="field">
+            <label htmlFor={FIELD_IDS.city}>City</label>
+            {cities ? (
+              <select id={FIELD_IDS.city} value={form.city} onChange={(e) => onChange('city', e.target.value)} {...invalid(errors, 'city')}>
+                <option value="">Choose…</option>
+                {!known && <option value={form.city}>{form.city} (not served)</option>}
+                {citiesByState(cities).map(([state, list]) => (
+                  <optgroup key={state} label={state}>
+                    {list.map((c) => (
+                      <option key={c.city} value={c.city}>
+                        {cityLabel(c)}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            ) : (
+              <input id={FIELD_IDS.city} type="text" value={form.city} onChange={(e) => onChange('city', e.target.value)} {...invalid(errors, 'city')} />
+            )}
+            <p className="muted form-hint">The order&apos;s route follows the city. Schedule the redelivery afterwards to send it there.</p>
+            <FieldError id={`${FIELD_IDS.city}-error`} message={errors.city} />
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 /**
  * One submit: what was done, a note, and optionally a status change (POST .../actions).
  * Only what the viewer's permissions allow is offered; customer service gets a note box.
  */
-export default function ActionForm({ form, errors, permissions, caseStatus, dirty, busy, onChange, onSubmit, onClear, headingRef }) {
+export default function ActionForm({ form, errors, permissions, caseStatus, dirty, busy, onChange, onSubmit, onClear, headingRef, cities = null }) {
   const noteOnly = isNoteOnly(permissions)
   const resolved = caseStatus === 'resolved'
   const types = permissions.action_types
@@ -56,6 +129,10 @@ export default function ActionForm({ form, errors, permissions, caseStatus, dirt
             </select>
             <FieldError id={`${FIELD_IDS.action_type}-error`} message={errors.action_type} />
           </div>
+        )}
+
+        {form.action_type === 'confirmed_address' && !noteOnly && (
+          <AddressFix form={form} errors={errors} permissions={permissions} cities={cities} onChange={onChange} />
         )}
 
         {statuses.length > 0 && (

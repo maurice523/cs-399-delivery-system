@@ -345,13 +345,10 @@ def test_a_failed_order_goes_back_through_the_cycle(db):
     services.report_result(db, 1, delivery["id"], success=False, reason="Door locked", reason_code="nobody_home")
     order_id = delivery["order_id"]
     assert status_of(db, order_id) == "under-review"
-    # Driver 1 still has two out, so everyone is busy or full and the order waits.
-    assert services.requeue_order(db, order_id)["status"] == "pending"
-    # Finish the run; driver 1 is free and picks up pending orders, oldest first (this one is among them).
-    for d in repo.open_deliveries(db, 1):
-        services.report_result(db, 1, d["id"], success=True)
-    services.finish_delivery(db, 1)
-    assert status_of(db, order_id) == "assigned"
+    # Driver 1 is on a run, the others are full but haven't started: the redelivery
+    # takes the slot of one of their orders, which goes back to pending.
+    assert services.requeue_order(db, order_id)["status"] == "assigned"
+    assert driver_of(db, order_id) != 1
     # The failed attempt stays in the history.
     attempts = sync_db(db).all("SELECT outcome FROM deliveries WHERE order_id = ? ORDER BY id", (order_id,))
     assert [a["outcome"] for a in attempts] == ["failed"]

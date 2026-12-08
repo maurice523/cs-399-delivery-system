@@ -336,6 +336,30 @@ class CaseOrderOut(BaseModel):
     driver: DriverRef | None  # who holds it now (assigned / out for delivery)
 
 
+DispatchState = Literal["pending", "assigned", "out_for_delivery", "under_review", "completed", "contract_carrier"]
+
+
+class DriverCountsOut(BaseModel):
+    """The fleet right now: free + on_run + full = total."""
+
+    total: int
+    free: int  # can take orders now (services.is_free)
+    on_run: int  # out on a run (Start delivery until Finish delivery)
+    full: int  # not on a run, but holding max_orders orders
+
+
+class OrderDispatchOut(BaseModel):
+    """Where the case's order stands in dispatch, and a sentence saying so (services.order_dispatch)."""
+
+    state: DispatchState  # contract_carrier: a contract carrier's order, never offered to the fleet, until completed
+    driver: DriverRef | None  # assigned / out_for_delivery
+    carrier: str | None  # the contract carrier's name
+    position: int | None  # pending on the fleet: place in line (1 = the next order a free driver gets)
+    drivers: DriverCountsOut | None  # pending on the fleet: the drivers' load now
+    summary: str  # a short phrase, e.g. "waiting for a free driver (1st in line)"
+    message: str  # the sentence the case page shows
+
+
 class CustomerDetailOut(CustomerRef):
     phone: str | None
 
@@ -380,6 +404,7 @@ class CaseOut(QueueRowOut):
     customer: CustomerDetailOut
     updated_at: str
     order: CaseOrderOut
+    order_dispatch: OrderDispatchOut
     recommendation: RecommendationOut
     timeline: list[TimelineEntryOut]  # oldest first
     other_cases: list[OtherCaseOut]

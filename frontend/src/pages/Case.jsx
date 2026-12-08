@@ -132,6 +132,12 @@ function Header({ data, nowMs, canTake, onTake, canReopen, onReopen, busy }) {
             {formatStamp(data.detected_at)} <span className="muted">· {data.detected_by.replaceAll('_', ' ')}</span>
           </dd>
         </div>
+        {data.order_dispatch && (
+          <div className="case-fact-wide dispatch-note" data-status={data.order.status} data-dispatch={data.order_dispatch.state}>
+            <dt>Dispatch</dt>
+            <dd aria-live="polite">{data.order_dispatch.message}</dd>
+          </div>
+        )}
       </dl>
     </header>
   )
@@ -383,6 +389,7 @@ export default function Case() {
   )
 
   // Send one write. Every write returns the whole case page, which replaces what is shown.
+  // `message` is the success line, or a function of the reply that returns it.
   async function write(kind, url, body, message) {
     setBusy(kind)
     setNotice(null)
@@ -390,7 +397,7 @@ export default function Case() {
     try {
       const fresh = await api(url, { method: 'POST', body })
       setWritten(fresh)
-      setNotice({ kind: 'ok', text: message })
+      setNotice({ kind: 'ok', text: typeof message === 'function' ? message(fresh) : message })
       focusLater(noticeRef)
       return fresh
     } catch (error) {
@@ -455,7 +462,11 @@ export default function Case() {
       return
     }
     const body = actionBody(filled, editingVersion(versions))
-    const fresh = await write('action', `${path}/actions`, body, savedMessage(body))
+    // Scheduling the redelivery of a held order sends it back to dispatch: say where it went.
+    const requeues = body.action_type === 'scheduled_redelivery' && data.order.status === 'under-review'
+    const fresh = await write('action', `${path}/actions`, body, (reply) =>
+      savedMessage(body, requeues && reply.order.status !== 'under-review' ? reply.order_dispatch : null),
+    )
     if (fresh) {
       setForm(EMPTY_FORM)
       setBaseVersion(null)

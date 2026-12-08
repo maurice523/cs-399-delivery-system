@@ -152,7 +152,9 @@ def test_manager_requeues_a_failed_order(client, db):
     assert len(review) == 1
     assert review[0]["last_failure_reason"] == "Door locked" and review[0]["last_attempt_driver_name"]
     back = client.post(f"/api/orders/{review[0]['id']}/requeue").json()
-    assert back["status"] == "pending"  # everyone is busy or full, so it waits
+    # Driver 1 is on a run; the others are full but haven't started, so the redelivery
+    # takes the slot of their least urgent order, which goes back to pending.
+    assert back["status"] == "assigned" and back["driver_id"] != 1
 
 
 def test_errors_use_the_right_status_codes(client):

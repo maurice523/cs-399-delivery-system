@@ -160,10 +160,16 @@ export function submitLabel(form, current) {
   return form.action_type === 'note' ? 'Add note' : 'Log action'
 }
 
-// The 'Saved' line after a submit.
-export function savedMessage(body) {
+// The 'Saved' line after a submit. `dispatch` (the reply's order_dispatch) when the submit sent a
+// held order back to dispatch for a redelivery: the line then says where the order went.
+export function savedMessage(body, dispatch = null) {
+  const logged = `Logged: ${actionLabel(body.action_type).toLowerCase()}.`
+  if (dispatch) {
+    const saved = body.status === 'resolved' ? savedMessage(body) : logged
+    return `${saved} Sent back to dispatch: ${dispatch.summary}.`
+  }
   if (body.status === 'resolved') return `Case resolved: ${(OUTCOME_LABELS[body.outcome] ?? body.outcome).toLowerCase()}.`
   if (body.status === 'waiting') return `Saved. The case is waiting on the ${body.waiting_on}.`
   if (body.status === 'in_progress') return 'Saved. The case is in progress.'
-  return body.action_type === 'note' ? 'Note added.' : `Logged: ${actionLabel(body.action_type).toLowerCase()}.`
+  return body.action_type === 'note' ? 'Note added.' : logged
 }

@@ -27,11 +27,12 @@ def test_seed_live_orders_are_12_assigned_and_8_pending(db):
     assert [d["assigned_count"] for d in repo.drivers_with_load(db)] == [3, 3, 3, 3]
 
 
-def test_oldest_live_orders_are_assigned_first(db):
+def test_live_orders_with_the_earliest_deadlines_are_assigned_first(db):
     orders = live_orders(db)
     assert [o["tracking_number"] for o in orders] == list(DEMO_TRACKING)
-    assert all(o["status"] == "assigned" for o in orders[:12])
-    assert all(o["status"] == "pending" for o in orders[12:])
+    in_line = sorted(orders, key=lambda o: (o["promised_by"], o["created_at"], o["id"]))  # repo.PENDING_LINE
+    assert all(o["status"] == "assigned" for o in in_line[:12])
+    assert all(o["status"] == "pending" for o in in_line[12:])
 
 
 def test_live_orders_have_a_customer_a_fleet_route_and_a_deadline(db):

@@ -34,18 +34,20 @@ def new_tracking_number(rng=secrets.SystemRandom()) -> str:
     return "TRK-" + "".join(rng.choices(TRACKING_ALPHABET, k=6))
 
 
-def plan_auto_assignments(pending: list[dict], drivers: list[dict]) -> list[tuple[int, int]]:
-    """Pair pending orders (oldest first) with free drivers.
+def is_free(driver: dict) -> bool:
+    """A driver can take orders now: not on a run (Start delivery until Finish
+    delivery) and holding fewer than max_orders assigned orders."""
+    return not driver["on_run"] and driver["out_count"] == 0 and driver["assigned_count"] < driver["max_orders"]
 
-    A driver is free when they are not on a run (Start delivery until Finish
-    delivery) and hold fewer than max_orders assigned orders. Each order goes to the free driver with the
+
+def plan_auto_assignments(pending: list[dict], drivers: list[dict]) -> list[tuple[int, int]]:
+    """Pair pending orders, in line (repo.pending_orders: redeliveries first, then
+    the earliest deadline, then the oldest), with free drivers.
+
+    Free drivers are those `is_free` accepts. Each order goes to the free driver with the
     fewest orders; ties go to the lowest driver id.
     """
-    load = {
-        d["id"]: d["assigned_count"]
-        for d in drivers
-        if not d["on_run"] and d["out_count"] == 0 and d["assigned_count"] < d["max_orders"]
-    }
+    load = {d["id"]: d["assigned_count"] for d in drivers if is_free(d)}
     capacity = {d["id"]: d["max_orders"] for d in drivers}
     pairs = []
     for order in pending:
@@ -59,16 +61,52 @@ def plan_auto_assignments(pending: list[dict], drivers: list[dict]) -> list[tupl
     return pairs
 
 
-async def auto_assign(db: Database) -> int:
-    """Assign as many pending orders as free drivers can take. Returns how many."""
+def plan_swaps(waiting: list[dict], candidates: list[dict]) -> list[tuple[dict, dict]]:
+    """Redeliveries no free driver could take, paired (in line) with the order whose
+    slot each one takes: `candidates` from repo.swap_candidates, least urgent first,
+    each used once. Candidates are never redeliveries, so no redelivery is bumped
+    for another, and a swap leaves the driver's count as it was."""
+    return list(zip(waiting, candidates))
+
+
+def swap_notes(order: dict, bumped: dict) -> tuple[str, str]:
+    """The `system` events a swap writes: (on the redelivery, on the bumped order)."""
+    driver = bumped["driver_name"]
+    return (f"Assigned to {driver}; {bumped['tracking_number']} went back to pending to make room.",
+            f"Moved back to pending so {driver} could take redelivery {order['tracking_number']}.")
+
+
+async def auto_assign(db: Database, swap: bool = False) -> int:
+    """Assign as many pending orders as free drivers can take. Returns how many.
+
+    With `swap` (after a redelivery is sent back to dispatch), a redelivery that
+    no free driver can take also takes the slot of the least urgent order held by
+    a driver who hasn't started their run; that order goes back to pending. Plain
+    auto-assign (new order, Finish delivery, the board's button) doesn't swap:
+    redeliveries are first in line, so the next free slot is theirs anyway.
+    """
     for _ in range(AUTO_ASSIGN_ATTEMPTS):
-        pairs = plan_auto_assignments(await repo.pending_orders(db), await repo.drivers_with_load(db))
-        if not pairs:
+        pending = await repo.pending_orders(db)
+        pairs = plan_auto_assignments(pending, await repo.drivers_with_load(db))
+        swaps = []
+        if swap:
+            paired = {order_id for order_id, _ in pairs}
+            waiting = [o for o in pending if o["is_redelivery"] and o["id"] not in paired]
+            if waiting:
+                swaps = plan_swaps(waiting, await repo.swap_candidates(db))
+        if not pairs and not swaps:
             return 0
         now = now_iso()
+        guards, writes = [], []
+        for order, bumped in swaps:
+            swap_guards, swap_writes = repo.swap_for_redelivery(order["id"], bumped["id"], bumped["driver_id"], now,
+                                                                *swap_notes(order, bumped))
+            guards += swap_guards
+            writes += swap_writes
         try:
-            await db.batch([stmt for order_id, driver_id in pairs for stmt in repo.auto_assign(order_id, driver_id, now)])
-            return len(pairs)
+            await db.batch(guards + [stmt for order_id, driver_id in pairs
+                                     for stmt in repo.auto_assign(order_id, driver_id, now)] + writes)
+            return len(pairs) + len(swaps)
         except ConflictError:
             continue  # someone changed orders or drivers since we read them; plan again
     raise ConflictError("auto-assign kept colliding with other changes; try again")
@@ -161,7 +199,7 @@ async def unassign_order(db: Database, order_id: int) -> dict:
 
     This does not run auto-assign: the manager is holding the order. It stays
     pending until Jamal assigns it, presses "Auto-assign", or a later event
-    (new order, driver finishing a run) picks it up as the oldest pending order.
+    (new order, driver finishing a run) picks it up in its turn (repo.PENDING_LINE).
     """
     order = await _order(db, order_id)
     if order["status"] != "assigned":
@@ -183,7 +221,7 @@ REDELIVERY_NOTE = "Order sent back to dispatch for a redelivery."
 def requeue_plan(order_id: int, now: str) -> tuple[list[Stmt], list[Stmt]]:
     """The dispatch half of a redelivery: the order goes from under review back to
     pending. Returns (guards, writes) for the caller's one batch; the caller runs
-    auto_assign after it commits.
+    auto_assign(swap=True) after it commits.
 
     Two callers, each logging exactly one scheduled_redelivery line on the case
     in the same batch: the manager's order-board Requeue (requeue_order) and the
@@ -203,18 +241,19 @@ def close_order_plan(order_id: int, now: str) -> tuple[list[Stmt], list[Stmt]]:
     return [repo.require_order_status(order_id, "under-review")], [repo.set_order_status(order_id, "completed", now)]
 
 
-async def auto_assign_quietly(db: Database) -> None:
+async def auto_assign_quietly(db: Database, swap: bool = False) -> None:
     """Auto-assign after a write that has already been saved. If it keeps colliding,
     the order simply waits as pending for the next event to pick it up: the
     caller's change happened, so it shouldn't be reported as a failure."""
     try:
-        await auto_assign(db)
+        await auto_assign(db, swap=swap)
     except ConflictError:
         pass
 
 
 async def requeue_order(db: Database, order_id: int, staff_id: int | None = None) -> dict:
-    """Manager (order board): send an under-review order back to pending, then auto-assign.
+    """Manager (order board): send an under-review order back to pending, then auto-assign
+    with swaps, so the redelivery gets a driver now if one hasn't started their run.
 
     A failed delivery is held under review while its case decides what happens
     next. Requeueing is that decision, so it is logged on the order's open case
@@ -234,8 +273,156 @@ async def requeue_order(db: Database, order_id: int, staff_id: int | None = None
             repo.add_case_action(case["id"], staff_id, "scheduled_redelivery", REDELIVERY_NOTE, now),
         ]
     await db.batch(guards + writes)
-    await auto_assign(db)
+    await auto_assign(db, swap=True)
     return await repo.get_order(db, order_id)
+
+
+# --- Where an order stands in dispatch ----------------------------------------------
+#
+# The case page explains what dispatch is doing with the case's order, so a
+# redelivery that waits in the pending pool (every driver full or on a run)
+# doesn't look stuck. Nothing here changes the assignment rules: it reads the
+# same pending line and the same "free" rule auto-assign uses.
+
+DISPATCH_STATES = {
+    "pending": "pending",
+    "assigned": "assigned",
+    "out-for-delivery": "out_for_delivery",
+    "under-review": "under_review",
+    "completed": "completed",
+}
+
+
+def ordinal(n: int) -> str:
+    """1st, 2nd, 3rd, 4th, 11th, 12th, 13th, 21st..."""
+    suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
+def driver_counts(drivers: list[dict]) -> dict:
+    """How many drivers there are, and how many are free, out on a run, or full
+    (not on a run but holding max_orders orders)."""
+    free = sum(1 for d in drivers if is_free(d))
+    on_run = sum(1 for d in drivers if d["on_run"] or d["out_count"] > 0)
+    return {"total": len(drivers), "free": free, "on_run": on_run, "full": len(drivers) - free - on_run}
+
+
+def _drivers_word(n: int) -> str:
+    return f"{n} driver" if n == 1 else f"{n} drivers"
+
+
+def _busy_reason(counts: dict) -> str:
+    """Why no driver is free, e.g. "all 4 drivers are full"."""
+    total, on_run, full = counts["total"], counts["on_run"], counts["full"]
+    if total == 1:
+        return "the only driver is out on a run" if on_run else "the only driver is full"
+    if full == 0:
+        return f"all {total} drivers are out on a run"
+    if on_run == 0:
+        return f"all {total} drivers are full"
+    return (f"{_drivers_word(on_run)} {'is' if on_run == 1 else 'are'} out on a run"
+            f" and {full} {'is' if full == 1 else 'are'} full")
+
+
+def dispatch_text(state: str, driver_name: str | None = None, carrier: str | None = None,
+                  position: int | None = None, counts: dict | None = None,
+                  delivered: bool = False, redelivery: bool = False,
+                  made_room: str | None = None) -> tuple[str, str]:
+    """(summary, message): a short phrase ("waiting for a free driver (1st in line)")
+    for the note shown after scheduling a redelivery, and the sentence the case page shows.
+
+    `made_room`: the tracking number of the order that went back to pending so this
+    redelivery could take its driver's slot."""
+    who = driver_name or "a driver"
+    if state == "contract_carrier":
+        name = carrier or "the contract carrier"
+        return f"with the carrier ({name})", f"With the carrier ({name}); the fleet doesn't deliver it."
+    if state == "assigned":
+        if made_room:
+            room = f"{made_room} went back to pending to make room"
+            return f"assigned to {who}; {room}", f"Assigned to {who}; not out yet. {room} for this redelivery."
+        return f"assigned to {who}", f"Assigned to {who}; not out yet."
+    if state == "out_for_delivery":
+        return f"out for delivery with {who}", f"Out for delivery with {who}."
+    if state == "under_review":
+        return ("held under review",
+                "Held under review after a failed delivery. Schedule a redelivery to send it back to dispatch.")
+    if state == "completed":
+        if not delivered:
+            return "closed", "Closed in dispatch without a delivery."
+        return "delivered", f"Delivered by {carrier}." if carrier else "Delivered."
+    # pending, on the fleet
+    line = f" ({ordinal(position)} in line)" if position else ""
+    counts = counts or {"total": 0, "free": 0, "on_run": 0, "full": 0}
+    if counts["total"] == 0:
+        return f"waiting for a driver{line}", f"Waiting in dispatch{line}: there are no drivers yet."
+    if counts["free"]:
+        free = counts["free"]
+        return (f"waiting in dispatch{line}",
+                f"Waiting in dispatch{line}. {free} of {_drivers_word(counts['total'])}"
+                f" {'is' if free == 1 else 'are'} free, so the next auto-assign gives it out;"
+                " a manager can also assign it now.")
+    first = "Redeliveries go first: it" if redelivery else "It"
+    return (f"waiting for a free driver{line}",
+            f"Waiting for a free driver: {_busy_reason(counts)}. {first} goes to the next driver who finishes"
+            f" a run{line}.")
+
+
+def made_room_for(last_event: dict | None, driver_name: str | None) -> str | None:
+    """The tracking number of the order that gave up its slot, when the order's newest
+    event is the swap that gave it to `driver_name` (see swap_notes)."""
+    if not last_event or last_event["event_type"] != "redelivery_prioritized" or not driver_name:
+        return None
+    prefix = f"Assigned to {driver_name}; "
+    note = last_event.get("note") or ""
+    if not note.startswith(prefix):
+        return None  # given to someone else since (a manager moved it)
+    return note[len(prefix):].split(" ", 1)[0] or None
+
+
+async def order_dispatch(db: Database, order_id: int, status: str, carrier_kind: str | None,
+                         carrier_name: str | None, driver: dict | None, delivered_at: str | None,
+                         last_event: dict | None = None) -> dict:
+    """Where the order stands in dispatch, with a sentence for the case page.
+
+    A pending fleet order also gets its place in the pending line (1 = the next
+    order a free driver gets: repo.pending_orders, the line auto-assign uses) and
+    the drivers' load: two reads. Every other state uses what the caller already
+    has, including the order's newest event (`last_event`), which tells whether a
+    redelivery took another order's slot. Contract-carrier orders are never offered
+    to the fleet (repo.FLEET_ORDER).
+    """
+    contract = carrier_kind == "contract"
+    state = "contract_carrier" if contract and status != "completed" else DISPATCH_STATES[status]
+    position = counts = None
+    redelivery = False
+    if state == "pending":
+        line = await repo.pending_orders(db)
+        mine = next((i for i, o in enumerate(line) if o["id"] == order_id), None)
+        if mine is not None:
+            position, redelivery = mine + 1, bool(line[mine]["is_redelivery"])
+        counts = driver_counts(await repo.drivers_with_load(db))
+    shown_driver = driver if state in ("assigned", "out_for_delivery") else None
+    driver_name = shown_driver["name"] if shown_driver else None
+    summary, message = dispatch_text(
+        state,
+        driver_name=driver_name,
+        carrier=carrier_name if contract else None,
+        position=position,
+        counts=counts,
+        delivered=bool(delivered_at),
+        redelivery=redelivery,
+        made_room=made_room_for(last_event, driver_name) if state == "assigned" else None,
+    )
+    return {
+        "state": state,
+        "driver": shown_driver,
+        "carrier": carrier_name if contract else None,
+        "position": position,
+        "drivers": counts,
+        "summary": summary,
+        "message": message,
+    }
 
 
 async def start_delivery(db: Database, driver_id: int) -> list[dict]:

@@ -494,12 +494,7 @@ def test_scheduled_redelivery_puts_the_order_back_into_auto_assign(fleet_db, mak
     assert body["recommendation"]["rule"] == "redelivery_under_way"
 
 
-def test_scheduled_redelivery_with_every_driver_busy_waits_as_pending(dana, db, fresh):
-    body = act(dana, fresh["id"], 1, action_type="scheduled_redelivery", status="in_progress").json()
-    assert body["order"]["status"] == "pending"
-    assert fresh["order_id"] in [o["id"] for o in repo.pending_orders(db)]  # next in line for auto-assign
-    assert [a["action_type"] for a in history(db, fresh["id"])].count("scheduled_redelivery") == 1
-    assert history(db, fresh["id"])[-1]["note"] == services.REDELIVERY_NOTE
+# Every driver busy, swaps and the dispatch status on the case page: tests/test_redelivery_dispatch.py
 
 
 def test_scheduled_redelivery_on_an_order_not_under_review_only_logs(dana, db):
@@ -569,7 +564,7 @@ def test_the_recommended_prefill_submits_as_is(dana, db, fresh):
     assert body["status"] == "in_progress" and body["owner"]["name"] == "Dana Whitfield"
     assert body["recommendation"]["rule"] == "failed_attempt.next"  # the call is logged: schedule the redelivery
     nxt = body["recommendation"]["prefill"]
-    assert act(dana, fresh["id"], body["version"], **nxt).json()["order"]["status"] == "pending"
+    assert act(dana, fresh["id"], body["version"], **nxt).json()["order"]["status"] == "assigned"
 
 
 def test_waiting_on_the_customer_over_4h_escalates_on_the_page(dana, db, fresh):

@@ -79,7 +79,9 @@ EVENT_TYPES = {
     "driver_app": ("out_for_delivery", "delivered", "not_delivered"),
     "carrier_portal": ("picked_up", "pickup_missed", "in_transit", "delay_reported", "damaged", "delivered"),
     "cs_ticket": ("customer_contact", "customer_complaint"),  # CSV ticket rows; stored as tickets, not events
-    "system": ("returned_to_sender", "reshipped"),
+    # bumped_for_redelivery / redelivery_prioritized: a waiting redelivery took the
+    # slot of an order a driver hadn't started yet (services.auto_assign with swap)
+    "system": ("returned_to_sender", "reshipped", "bumped_for_redelivery", "redelivery_prioritized"),
 }
 
 # The case history. The first group is what a person does from the action form;
@@ -153,4 +155,6 @@ EVENT_LABELS = {
     "customer_complaint": "Customer complaint",
     "returned_to_sender": "Returned to sender",
     "reshipped": "Reshipped",
+    "bumped_for_redelivery": "Moved back to pending for a redelivery",
+    "redelivery_prioritized": "Redelivery given a driver's slot",
 }

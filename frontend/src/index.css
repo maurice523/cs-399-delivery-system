@@ -229,6 +229,8 @@ label { font-weight: 600; }
 .row-where span, .row-what span { overflow-wrap: anywhere; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; }
 .row-note { grid-column: 1 / -1; font-size: 0.92rem; color: var(--ink-soft); }
+.row-tag { justify-self: start; margin-top: 0.2rem; }
+.row-tag .tag { font-size: 0.8rem; }
 @media (max-width: 52rem) {
   .row { grid-template-columns: 1fr; }
   .row-actions { justify-content: flex-start; }
@@ -463,6 +465,9 @@ fieldset[aria-invalid='true'] .radio { border-color: var(--under-review); }
 .case-facts div { min-width: 0; }
 .case-facts dt { font-size: 0.8rem; font-weight: 600; letter-spacing: 0.01em; color: var(--ink-soft); }
 .case-facts dd { margin: 0.1rem 0 0; font-size: 0.95rem; overflow-wrap: anywhere; }
+.case-facts .case-fact-wide { grid-column: 1 / -1; }
+/* Where the order stands in dispatch, edged in the order status's colour. */
+.dispatch-note { border-left: 4px solid var(--status, var(--line-strong)); padding: 0.15rem 0 0.15rem 0.65rem; }
 
 .case-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem); gap: 1rem; margin-top: 1rem; align-items: start; }
 .case-main, .case-side { display: grid; gap: 1rem; min-width: 0; }

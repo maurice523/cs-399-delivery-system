@@ -208,13 +208,13 @@ def test_a_second_failure_attaches_to_the_open_case(db):
     services.report_result(db, 1, first["id"], False, reason="Nobody answered", reason_code="nobody_home")
     case = open_case(db, order_id)
 
-    services.requeue_order(db, order_id, staff_id(db, "jamal@demo.test"))  # back to dispatch for a redelivery
-    for d in repo.open_deliveries(db, 1):
-        services.report_result(db, 1, d["id"], True)
-    services.finish_delivery(db, 1)
+    # Back to dispatch for a redelivery: a driver who hasn't started gives it a slot.
+    services.requeue_order(db, order_id, staff_id(db, "jamal@demo.test"))
     assert repo.get_order(db, order_id)["status"] == "assigned"
-    second = next(d for d in services.start_delivery(db, 1) if d["order_id"] == order_id)
-    services.report_result(db, 1, second["id"], False, reason="Box got crushed on the stairs", reason_code="damaged")
+    driver = repo.active_assignment(db, order_id)["driver_id"]
+    second = next(d for d in services.start_delivery(db, driver) if d["order_id"] == order_id)
+    services.report_result(db, driver, second["id"], False, reason="Box got crushed on the stairs",
+                           reason_code="damaged")
 
     cases_now = sync_db(db).all("SELECT * FROM exceptions WHERE order_id = ?", (order_id,))
     assert len(cases_now) == 1
@@ -230,7 +230,7 @@ def test_requeue_is_logged_on_the_case_as_a_redelivery(client, db):
     order_id = delivery["order_id"]
     services.report_result(db, 1, delivery["id"], False, reason_code="wrong_address")
     log_in(client, "jamal@demo.test")
-    assert client.post(f"/api/orders/{order_id}/requeue").json()["status"] == "pending"
+    assert client.post(f"/api/orders/{order_id}/requeue").json()["status"] == "assigned"  # took a free slot
     case = open_case(db, order_id)
     assert case["status"] == "open" and case["version"] == 2
     last = history(db, case["id"])[-1]

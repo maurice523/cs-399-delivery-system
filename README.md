@@ -66,6 +66,12 @@ From an empty start, one order through the whole platform:
 4. Sign in as Lena: **New ticket** with the tracking number and the customer's words. The ticket joins the case.
 5. Sign in as Dana and open the case: follow the recommended next step (request a reship; she becomes the owner), draft a customer update, edit it and mark it as sent, then resolve the case as reshipped. The order is completed, the case is under **Resolved today**, its timeline tells the whole story, and Jamal's dashboard counts it.
 
+### How orders reach drivers
+
+A driver holds at most 3 orders and takes new ones only when not on a run (from **Start delivery** until **Finish delivery**). Orders no driver can take wait as pending, and auto-assign hands them out in this order: **redeliveries** first (orders with a failed delivery attempt), then the **earliest deadline**, then the oldest. Contract-carrier orders never go to the fleet.
+
+When a case schedules a redelivery (or Jamal presses **Return to pending**) and no driver is free, the redelivery takes the slot of the least urgent order held by a driver who hasn't started their run. That order goes back to pending, and both orders' histories say why. If every driver is on a run, the redelivery waits at the front of the line. The case page always says where its order stands in dispatch, for example "Waiting for a free driver: all 4 drivers are out on a run" or "Assigned to Driver 2; not out yet. TRK-ABC123 went back to pending to make room for this redelivery."
+
 ## Seed data
 
 The seed is fixed, so the same day always gives the same data, and its times are relative to now, so it always looks current. It contains three patterns for the dashboard to reveal:

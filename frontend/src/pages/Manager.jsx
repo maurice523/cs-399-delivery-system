@@ -12,12 +12,23 @@ function driverStateText(driver) {
   return `Free, ${driver.assigned_count} of ${driver.max_orders}`
 }
 
-function Row({ order, note, children }) {
+// A pending order that has had a failed delivery attempt is a redelivery: auto-assign hands it out
+// before any other pending order (backend repo.PENDING_LINE).
+function isRedelivery(order) {
+  return order.status === 'pending' && order.last_outcome === 'failed'
+}
+
+function Row({ order, note, tag, children }) {
   return (
     <li className="row" data-status={order.status}>
       <div className="row-id">
         <strong className="tracking">{order.tracking_number}</strong>
         <span className="muted">{formatWhen(order.created_at)}</span>
+        {tag && (
+          <span className="row-tag">
+            <StatusTag status="under-review">{tag}</StatusTag>
+          </span>
+        )}
       </div>
       <div className="row-where">
         <span>{order.customer_name}</span>
@@ -186,7 +197,16 @@ export default function Manager() {
           {pending.length ? (
             <ul className="rows">
               {pending.map((o) => (
-                <Row key={o.id} order={o}>
+                <Row
+                  key={o.id}
+                  order={o}
+                  tag={isRedelivery(o) ? 'Redelivery' : null}
+                  note={
+                    isRedelivery(o)
+                      ? `Not delivered by ${o.last_attempt_driver_name} at ${formatWhen(o.last_attempt_at)}. Redeliveries go to the next free driver before other pending orders.`
+                      : null
+                  }
+                >
                   <AssignControl
                     order={o}
                     drivers={drivers}

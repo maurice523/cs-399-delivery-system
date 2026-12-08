@@ -210,6 +210,10 @@ def test_a_scheduled_redelivery_on_its_way_waits_for_the_driver():
                logged_actions="opened,called_customer,scheduled_redelivery")
     advice = recommend.recommend(row, NOW)
     assert advice["rule"] == "redelivery_under_way" and advice["prefill"] is None
+    assert "No action is needed until it's delivered" in advice["why"]
+    # Still waiting in the pending pool for a driver: the same, never "schedule it again".
+    waiting = recommend.recommend({**row, "order_status": "pending"}, NOW)
+    assert waiting["rule"] == "redelivery_under_way" and waiting["prefill"] is None and not waiting["alternatives"]
     # Failed again: back under review, so the table's next step applies again.
     again = recommend.recommend({**row, "order_status": "under-review"}, NOW)
     assert again["rule"] == "failed_attempt.next"

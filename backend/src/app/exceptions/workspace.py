@@ -1,7 +1,7 @@
 """The case workspace (FR-4): one case's page, and the writes people make on it.
 
 Reads: `detail` is everything the case page shows: the queue row (score and
-factors), the order, the timeline, the recommended next action, the order's
+factors), the order and where it stands in dispatch, the timeline, the recommended next action, the order's
 other cases, and what the viewer may do here.
 
 Writes: assign, act (log a work action, maybe change status) and change_type.
@@ -144,14 +144,16 @@ async def detail(db: Database, exception_id: int, user, now: datetime) -> dict:
     case = await repo.get_case(db, exception_id)
     if case is None:
         raise NotFoundError(f"case {exception_id} not found")
+    events = await repo.order_events(db, case["order_id"])
     entries = timeline.build(
-        await repo.order_events(db, case["order_id"]),
+        events,
         await repo.case_tickets(db, exception_id),
         await repo.case_actions(db, exception_id),
         await repo.case_messages(db, exception_id),
         case["carrier_name"],
     )
     row = queue.queue_row(case, now)
+    driver = {"id": case["driver_id"], "name": case["driver_name"]} if case["driver_id"] else None
     tickets = await repo.ticket_sentiment_counts(db, exception_id)
     unanalyzed = await analysis.needs_analysis(db, case)
     return {
@@ -170,8 +172,11 @@ async def detail(db: Database, exception_id: int, user, now: datetime) -> dict:
             "created_at": case["order_created_at"],
             "promised_by": case["promised_by"],
             "delivered_at": case["delivered_at"],
-            "driver": {"id": case["driver_id"], "name": case["driver_name"]} if case["driver_id"] else None,
+            "driver": driver,
         },
+        "order_dispatch": await services.order_dispatch(db, case["order_id"], case["order_status"],
+                                                        case["carrier_kind"], case["carrier_name"], driver,
+                                                        case["delivered_at"], events[-1] if events else None),
         "recommendation": recommend.recommend(case, now, can_own=user.role in OWNER_ROLES),
         "timeline": entries,
         "other_cases": [c for c in await repo.order_cases(db, case["order_id"]) if c["id"] != exception_id],
@@ -279,7 +284,8 @@ async def act(db: Database, exception_id: int, user, action_type: str, note: str
       owner (an `assigned` line), because in_progress and waiting need an owner
       and a dispatcher who works a case has taken it.
     - `scheduled_redelivery` on an order under review sends the order back to
-      dispatch (services.requeue_plan) in the same batch, then auto-assigns.
+      dispatch (services.requeue_plan) in the same batch, then auto-assigns with
+      swaps (a redelivery may take the slot of an order a driver hasn't started).
       Still one history line and one version bump.
     - Resolving a case whose order is under review: with a closing outcome
       (returned to sender, credited, reshipped, no action needed) the same batch
@@ -363,7 +369,7 @@ async def act(db: Database, exception_id: int, user, action_type: str, note: str
     writes = [repo.update_case(exception_id, stamp, **fields), *lines, *order_writes]
     await _write(db, case, user, now, writes, guards)
     if requeue:
-        await services.auto_assign_quietly(db)
+        await services.auto_assign_quietly(db, swap=True)
 
 
 async def change_type(db: Database, exception_id: int, user, new_type: str, note: str | None, version: int,

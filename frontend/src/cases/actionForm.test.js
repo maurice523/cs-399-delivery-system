@@ -209,6 +209,19 @@ describe('words', () => {
     expect(savedMessage({ action_type: 'called_customer', status: null })).toBe('Logged: called the customer.')
   })
 
+  it('says where the order went after a redelivery sent it back to dispatch', () => {
+    const redelivery = { action_type: 'scheduled_redelivery', status: 'in_progress' }
+    expect(savedMessage(redelivery, { summary: 'assigned to Michael Smith' })).toBe(
+      'Logged: scheduled a redelivery. Sent back to dispatch: assigned to Michael Smith.',
+    )
+    expect(savedMessage({ ...redelivery, status: null }, { summary: 'waiting for a free driver (1st in line)' })).toBe(
+      'Logged: scheduled a redelivery. Sent back to dispatch: waiting for a free driver (1st in line).',
+    )
+    expect(savedMessage({ ...redelivery, status: 'resolved', outcome: 'redelivered' }, { summary: 'assigned to Dale Torres' })).toBe(
+      'Case resolved: redelivered. Sent back to dispatch: assigned to Dale Torres.',
+    )
+  })
+
   it('tells a changed form from a blank one', () => {
     const blank = initialForm(customerService)
     expect(isDirty(blank, blank)).toBe(false)

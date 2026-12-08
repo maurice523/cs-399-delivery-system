@@ -13,7 +13,8 @@ The rules, first match wins:
 3. waiting on the customer  over 4h: the type's escalation (the plan's second column);
                             under 4h: wait, and log their reply when it comes
 4. waiting on the carrier   follow up with the carrier
-5. redelivery under way     a redelivery was scheduled and the order is back on its way
+5. redelivery under way     a redelivery was scheduled and the order is back with dispatch
+                            (pending, assigned or out): wait for the driver, nothing to do
 6. <type>.next              the type's first step is already in the history: the step after it
 7. <type>.first             the type's first step (the plan's first column). On an
                             open case the prefill also moves it to in_progress, which
@@ -185,7 +186,8 @@ def recommend(case: dict, now: datetime, can_own: bool = True) -> dict:
     history = logged(case)
     if "scheduled_redelivery" in history and case.get("order_status") in IN_TRANSIT:
         return result("redelivery_under_way", step("Wait for the redelivery, then resolve the case", None),
-                      "A redelivery is scheduled and the order is back with dispatch; the driver's report will show here.")
+                      "A redelivery is scheduled and the order is back with dispatch. No action is needed until"
+                      " it's delivered; the driver's report will show here.")
 
     if NEXT[case_type] and history & set(FIRST_DONE[case_type]):
         return result(f"{case_type}.next", NEXT[case_type],

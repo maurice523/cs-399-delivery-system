@@ -68,6 +68,9 @@ const entry = (id, at, source, title, extra = {}) => ({
   ...extra,
 })
 
+// GET /api/exceptions/{id} order_dispatch: where the case's order stands in dispatch.
+const dispatch = (state, extra = {}) => ({ state, driver: null, carrier: null, position: null, drivers: null, summary: '', message: '', ...extra })
+
 // A damaged case in progress, owned by Dana (GET /api/exceptions/{id}, trimmed from a real seed).
 function damagedCase(overrides = {}) {
   return {
@@ -124,6 +127,7 @@ function damagedCase(overrides = {}) {
       delivered_at: '2026-12-03T14:27:00Z',
       driver: null,
     },
+    order_dispatch: dispatch('completed', { carrier: 'Keystone Freight', summary: 'delivered', message: 'Delivered by Keystone Freight.' }),
     recommendation: {
       rule: 'damaged.next',
       action: 'Resolve as reshipped once the replacement is on its way',
@@ -551,6 +555,151 @@ describe('Case page', () => {
   it('says so when the case does not exist', async () => {
     const view = await mountApp('/cases/999', caseServer(USERS.dana, damagedCase()))
     expect(view.banners()).toEqual(['error: Not found'])
+  })
+})
+
+const MICHAEL = { id: 1, name: 'Michael Smith' }
+const FULL = { total: 4, free: 0, on_run: 0, full: 4 }
+const WAITING = dispatch('pending', {
+  position: 1,
+  drivers: FULL,
+  summary: 'waiting for a free driver (1st in line)',
+  message: 'Waiting for a free driver: all 4 drivers are full. It goes to the next driver who finishes a run (1st in line).',
+})
+const HELD = dispatch('under_review', {
+  summary: 'held under review',
+  message: 'Held under review after a failed delivery. Schedule a redelivery to send it back to dispatch.',
+})
+
+// A failed attempt whose order the driver couldn't deliver: held under review until the redelivery.
+function failedCase(orderStatus = 'under-review', orderDispatch = HELD, driver = null) {
+  const base = damagedCase()
+  return damagedCase({
+    type: 'failed_attempt',
+    order_status: orderStatus,
+    route: null,
+    order: { ...base.order, status: orderStatus, delivered_at: null, driver },
+    order_dispatch: orderDispatch,
+    recommendation: {
+      rule: 'failed_attempt.next',
+      action: 'Schedule the redelivery',
+      why: 'The first step for a failed attempt case is done.',
+      customer_update: false,
+      prefill: { action_type: 'scheduled_redelivery', note: 'Redelivery booked for the agreed window.', status: null, outcome: null, waiting_on: null },
+      alternatives: [],
+    },
+  })
+}
+
+describe('Dispatch status', () => {
+  it.each([
+    ['under-review', HELD, null],
+    ['pending', WAITING, null],
+    [
+      'pending',
+      dispatch('pending', {
+        position: 2,
+        drivers: { total: 4, free: 1, on_run: 0, full: 3 },
+        message: 'Waiting in dispatch (2nd in line). 1 of 4 drivers is free, so the next auto-assign gives it out; a manager can also assign it now.',
+      }),
+      null,
+    ],
+    ['assigned', dispatch('assigned', { driver: MICHAEL, message: 'Assigned to Michael Smith; not out yet.' }), MICHAEL],
+    [
+      'assigned',
+      dispatch('assigned', {
+        driver: MICHAEL,
+        message: 'Assigned to Michael Smith; not out yet. TRK-ABC123 went back to pending to make room for this redelivery.',
+      }),
+      MICHAEL,
+    ],
+    ['out-for-delivery', dispatch('out_for_delivery', { driver: MICHAEL, message: 'Out for delivery with Michael Smith.' }), MICHAEL],
+    ['completed', dispatch('completed', { message: 'Delivered.' }), null],
+    ['pending', dispatch('contract_carrier', { carrier: 'Keystone Freight', message: "With the carrier (Keystone Freight); the fleet doesn't deliver it." }), null],
+  ])('shows where a %s order stands: %o', async (orderStatus, orderDispatch, driver) => {
+    const view = await mountApp('/cases/83', caseServer(USERS.dana, failedCase(orderStatus, orderDispatch, driver)))
+    expect(view.text('.dispatch-note dt')).toBe('Dispatch')
+    expect(view.text('.dispatch-note dd')).toBe(orderDispatch.message)
+    expect(view.q('.dispatch-note').dataset.status).toBe(orderStatus)
+  })
+
+  it('says where the order went after scheduling the redelivery, then follows the driver picking it up', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval'] })
+    const server = caseServer(USERS.dana, failedCase(), {
+      onAction: (body, current) => {
+        if (body.action_type !== 'scheduled_redelivery') return undefined
+        server.state.case = {
+          ...current,
+          version: current.version + 1,
+          order_status: 'pending',
+          order: { ...current.order, status: 'pending' },
+          order_dispatch: WAITING,
+          recommendation: {
+            rule: 'redelivery_under_way',
+            action: 'Wait for the redelivery, then resolve the case',
+            why: "A redelivery is scheduled and the order is back with dispatch. No action is needed until it's delivered; the driver's report will show here.",
+            customer_update: false,
+            prefill: null,
+            alternatives: [],
+          },
+        }
+        return reply(server.state.case)
+      },
+    })
+    const view = await mountApp('/cases/83', server)
+    await view.click(view.button('Fill in the form'))
+    await submit(form(view))
+
+    expect(server.sent('POST', '/api/exceptions/83/actions')[0].body).toMatchObject({ action_type: 'scheduled_redelivery' })
+    expect(view.banners()).toContain('ok: Logged: scheduled a redelivery. Sent back to dispatch: waiting for a free driver (1st in line).')
+    expect(view.text('.dispatch-note dd')).toBe(WAITING.message)
+    expect(view.text('.rec-action')).toBe('Wait for the redelivery, then resolve the case')
+    expect(view.button('Fill in the form')).toBeNull() // nothing to submit: never "schedule it again"
+
+    // A driver finishes their run and gets it; the next poll shows it.
+    server.state.case = {
+      ...server.state.case,
+      order_status: 'assigned',
+      order: { ...server.state.case.order, status: 'assigned', driver: MICHAEL },
+      order_dispatch: dispatch('assigned', { driver: MICHAEL, summary: 'assigned to Michael Smith', message: 'Assigned to Michael Smith; not out yet.' }),
+      generated_at: '2026-12-03T18:00:03Z',
+    }
+    await act(async () => vi.advanceTimersByTime(3000))
+    await settle()
+    expect(view.text('.dispatch-note dd')).toBe('Assigned to Michael Smith; not out yet.')
+    expect(view.q('.dispatch-note').dataset.status).toBe('assigned')
+  })
+
+  it('names the driver and the order that made room when the redelivery took a slot at once', async () => {
+    const server = caseServer(USERS.dana, failedCase(), {
+      onAction: (body, current) => {
+        server.state.case = {
+          ...current,
+          version: current.version + 1,
+          order_status: 'assigned',
+          order: { ...current.order, status: 'assigned', driver: { id: 3, name: 'Dale Torres' } },
+          order_dispatch: dispatch('assigned', {
+            driver: { id: 3, name: 'Dale Torres' },
+            summary: 'assigned to Dale Torres; TRK-ABC123 went back to pending to make room',
+            message: 'Assigned to Dale Torres; not out yet. TRK-ABC123 went back to pending to make room for this redelivery.',
+          }),
+        }
+        return reply(server.state.case)
+      },
+    })
+    const view = await mountApp('/cases/83', server)
+    await fill(view.q('#action-type'), 'scheduled_redelivery')
+    await submit(form(view))
+    expect(view.banners()).toContain(
+      'ok: Logged: scheduled a redelivery. Sent back to dispatch: assigned to Dale Torres; TRK-ABC123 went back to pending to make room.',
+    )
+  })
+
+  it('keeps the plain saved line when the order was not held (nothing went back to dispatch)', async () => {
+    const view = await mountApp('/cases/83', caseServer(USERS.dana, failedCase('pending', WAITING)))
+    await fill(view.q('#action-type'), 'scheduled_redelivery')
+    await submit(form(view))
+    expect(view.banners()).toContain('ok: Logged: scheduled a redelivery.')
   })
 })
 

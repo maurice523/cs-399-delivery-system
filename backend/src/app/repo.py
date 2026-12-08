@@ -32,8 +32,38 @@ FLEET_ORDER = (
 BOARD_COMPLETED_HOURS = 24
 
 
+# A redelivery: an order that has had a failed delivery attempt (a deliveries row
+# with outcome 'failed'). Once its case schedules the redelivery it is back with
+# dispatch, and it goes ahead of everything else.
+REDELIVERY = "EXISTS (SELECT 1 FROM deliveries fd WHERE fd.order_id = o.id AND fd.outcome = 'failed')"
+
+# The pending line: the order auto-assign hands out pending fleet orders in.
+# Redeliveries first, then the earliest deadline (no deadline counts as latest),
+# then the oldest order.
+PENDING_LINE = f"{REDELIVERY} DESC, o.promised_by IS NULL, o.promised_by, o.created_at, o.id"
+
+
 async def pending_orders(db: Database) -> list[dict]:
-    return await db.all(f"SELECT o.* FROM orders o WHERE o.status = 'pending' AND {FLEET_ORDER} ORDER BY o.created_at, o.id")
+    """Pending fleet orders in line (PENDING_LINE), each with `is_redelivery` (0 or 1)."""
+    return await db.all(
+        f"SELECT o.*, {REDELIVERY} AS is_redelivery FROM orders o"
+        f" WHERE o.status = 'pending' AND {FLEET_ORDER} ORDER BY {PENDING_LINE}"
+    )
+
+
+async def swap_candidates(db: Database) -> list[dict]:
+    """Orders a waiting redelivery may take the slot of: assigned orders that are
+    not redeliveries themselves, held by drivers who haven't started their run.
+    Least urgent first: the latest deadline (none counts as latest), then the newest."""
+    return await db.all(
+        "SELECT o.id, o.tracking_number, o.promised_by, o.created_at, a.driver_id, d.name AS driver_name"
+        " FROM orders o JOIN assigned_orders a ON a.order_id = o.id AND a.is_active = 1"
+        " JOIN drivers d ON d.id = a.driver_id"
+        f" WHERE o.status = 'assigned' AND d.on_run = 0 AND NOT {REDELIVERY}"
+        " AND NOT EXISTS (SELECT 1 FROM assigned_orders x JOIN orders xo ON xo.id = x.order_id"
+        "   WHERE x.driver_id = d.id AND x.is_active = 1 AND xo.status = 'out-for-delivery')"
+        " ORDER BY o.promised_by IS NULL DESC, o.promised_by DESC, o.created_at DESC, o.id DESC"
+    )
 
 
 async def list_orders(db: Database, status: str | None = None) -> list[dict]:
@@ -482,6 +512,30 @@ def auto_assign(order_id: int, driver_id: int, now: str) -> list[Stmt]:
             (now, order_id),
         ),
     ]
+
+
+def swap_for_redelivery(order_id: int, bumped_id: int, driver_id: int, now: str,
+                        order_note: str, bumped_note: str) -> tuple[list[Stmt], list[Stmt]]:
+    """A waiting redelivery takes the slot of `bumped_id`, an order `driver_id` holds
+    but hasn't started: (guards, writes). The bumped order goes back to pending and
+    each order gets a `system` event saying why. The driver's count doesn't change,
+    so max_orders still holds."""
+    guards = [
+        require_order_status(order_id, "pending"),
+        require_order_status(bumped_id, "assigned"),
+        require_assigned_to(bumped_id, driver_id),
+        require_driver_not_on_run(driver_id),
+        require_driver_no_open_orders(driver_id),
+    ]
+    writes = [
+        end_assignment(bumped_id),
+        set_order_status(bumped_id, "pending", now),
+        insert_event(bumped_id, "system", "bumped_for_redelivery", now, bumped_note),
+        add_assignment(order_id, driver_id, "auto", now),
+        set_order_status(order_id, "assigned", now),
+        insert_event(order_id, "system", "redelivery_prioritized", now, order_note),
+    ]
+    return guards, writes
 
 
 # Guards: put these first in a batch. If the condition is false when the batch

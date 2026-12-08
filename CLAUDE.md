@@ -17,7 +17,7 @@ Routewise is a CS-399 project. It began as a dispatch MVP: orders, auto-assign, 
 - CSV import of carrier and ticket events
 - a manager dashboard
 
-`README.md` describes the product and how to run it. The live plan, decisions and build status are in **`docs/plans/exception-management.md`**. Read its "Where things stand" section first. `docs/` is git-ignored, so that file exists only locally.
+`README.md` describes the product and how to run it. The rework's plan, decisions and build record are in **`docs/exception-management.md`** (completed; read its "Where things stand" section first). Active plans are in `docs/plans/`. `docs/` is git-ignored, so these files exist only locally.
 
 Four parts:
 

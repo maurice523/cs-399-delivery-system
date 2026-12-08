@@ -4,6 +4,7 @@ import { api } from '../api.js'
 import {
   RANGES,
   countsText,
+  daypartShort,
   drillPath,
   formatMinutes,
   formatNumber,
@@ -294,7 +295,7 @@ function Timing({ timing, days }) {
       <HeatGrid
         caption={`${chosen.label}: cases by weekday (rows) and time of day (columns)`}
         rowHeader="Weekday"
-        columns={timing.dayparts.map((d) => ({ key: d.key, label: d.label }))}
+        columns={timing.dayparts.map((d) => ({ key: d.key, label: d.label, short: daypartShort(d.label) }))}
         rows={rows}
         max={grid.max}
       />

@@ -3,6 +3,7 @@
 import pytest
 
 from tests.sync import repo, services, sync_db
+from app import seed_data
 from app.config import settings
 from tests.conftest import TEST_PASSWORD
 from tests.helpers import DEMO_TRACKING, live_counts, order_fields
@@ -191,7 +192,9 @@ def test_driver_runs_a_full_delivery_through_the_api(client, db):
     board = client.post("/api/me/finish-delivery").json()
     assert len(board["assigned"]) == 3
     assert board["driver"]["state"] == "full"
-    assert len(board["history"]) == 3
+    # Newest first: this run's three, then the seeded failed delivery behind driver 1's open case.
+    assert [h["delivery_id"] for h in board["history"][:3]] == [third, second, first]
+    assert [h["outcome"] for h in board["history"][3:]] == ["failed"]
     assert live_counts(db) == {"assigned": 12, "completed": 2, "under-review": 1, "pending": 5}
 
 
@@ -382,7 +385,12 @@ def test_reset_demo_puts_the_starting_orders_back(client, db):
     assert response.json()["orders"] == sum(repo.count_orders_by_status(db).values())
     assert live_counts(db) == {"assigned": 12, "pending": 8}
     assert len(repo.drivers_with_load(db)) == 4  # people are kept
-    assert sync_db(db).first("SELECT COUNT(*) AS n FROM deliveries")["n"] == 0
+    # The mess's delivery is gone; what's left are the seeded attempts behind the recent cases, all finished.
+    attempts = sync_db(db).all("SELECT o.tracking_number, d.finished_at FROM deliveries d JOIN orders o ON o.id = d.order_id")
+    held = {o["tracking_number"] for o in repo.list_orders(db, "under-review")}
+    assert len(held) == 6
+    assert held <= {a["tracking_number"] for a in attempts} <= {c["tracking"] for c in seed_data.RECENT_CASES}
+    assert all(a["finished_at"] for a in attempts)
 
 
 def test_reset_demo_is_the_same_every_time(client, db):

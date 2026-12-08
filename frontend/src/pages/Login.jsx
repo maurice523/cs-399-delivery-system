@@ -30,13 +30,25 @@ const DEMO_GROUPS = [
 ]
 
 export default function Login() {
-  const { user, authError, login } = useAuth()
+  const { user, authError, unreachable, login } = useAuth()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
 
   if (user) return <Navigate to="/" replace /> // the home route picks the page for the role
+
+  // The session check couldn't reach the server (not a 401): nobody is known to be signed out yet.
+  if (user === undefined && unreachable) {
+    return (
+      <main className="login">
+        <h1 className="login-title">Routewise</h1>
+        <p className="page-note" role="status" data-unreachable>
+          Can&apos;t reach the server, retrying…
+        </p>
+      </main>
+    )
+  }
 
   if (ACCESS_LOGIN) {
     // Cloudflare Access already asked for a sign-in, so reaching this page means our

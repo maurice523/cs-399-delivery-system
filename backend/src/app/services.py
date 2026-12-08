@@ -628,22 +628,53 @@ async def finish_delivery(db: Database, driver_id: int) -> None:
 DEMO_PROMISE_HOURS = {"key_account": 4, "business": 6, "occasional": 26}
 
 
-def demo_order_stmts(now: datetime | None = None) -> list[Stmt]:
-    """Insert statements for the 20 live demo orders, arriving over the last three hours, oldest first."""
-    now = now or datetime.now(timezone.utc)
+def demo_orders(now: datetime) -> list[dict]:
+    """The 20 live demo orders as rows, arriving over the last three hours, oldest first."""
     first_arrival = now - timedelta(hours=3)
     routes = {r["code"]: r for r in seed_data.ROUTES}
     customers = {c["id"]: c for c in seed_data.CUSTOMERS}
-    stmts = []
+    orders = []
     for demo in DEMO_ORDERS:
         created = first_arrival + timedelta(minutes=demo["minutes_after_first"])
         route = routes[demo["route"]]
         promised = created + timedelta(hours=DEMO_PROMISE_HOURS[customers[demo["customer_id"]]["segment"]])
-        order = {**demo, "created_at": to_iso(created), "route_id": route["id"], "state": route["state"],
-                 "promised_by": to_iso(promised)}
+        orders.append({**demo, "created_at": to_iso(created), "route_id": route["id"], "state": route["state"],
+                       "promised_by": to_iso(promised)})
+    return orders
+
+
+def demo_order_stmts(now: datetime | None = None) -> list[Stmt]:
+    """Insert statements for the 20 live demo orders, arriving over the last three hours, oldest first."""
+    stmts = []
+    for order in demo_orders(now or datetime.now(timezone.utc)):
         stmts.append(repo.insert_order(order, order["created_at"]))
         stmts.append(repo.insert_event_for_tracking(order["tracking_number"], "store", "order_placed", order["created_at"]))
     return stmts
+
+
+def demo_route_drivers(now: datetime, drivers: list[dict]) -> dict[int, int]:
+    """Which driver runs each fleet route in the demo: route id -> driver id.
+
+    The seeded failed deliveries (seed_history) go to the driver who runs the order's
+    route, so a redelivery scheduled on the demo data swaps back onto that route. The
+    run is the one auto-assign makes for the live demo orders right after the seed:
+    every driver free and empty, the demo orders the only pending fleet orders, in
+    line (repo.PENDING_LINE). A fleet route that plan gives nobody goes to the driver
+    with the lowest id. No drivers: no routes, and the seed has no failed deliveries.
+    """
+    if not drivers:
+        return {}
+    orders = demo_orders(now)
+    line = sorted(range(len(orders)), key=lambda i: (orders[i]["promised_by"], orders[i]["created_at"], i))
+    pending = [{"id": i, "route_id": orders[i]["route_id"], "is_redelivery": 0} for i in line]
+    empty = [{"id": d["id"], "on_run": 0, "out_count": 0, "assigned_count": 0, "max_orders": d["max_orders"]}
+             for d in drivers]
+    runs: dict[int, int] = {}
+    for index, driver_id in plan_auto_assignments(pending, empty):
+        runs.setdefault(orders[index]["route_id"], driver_id)
+    first = min(d["id"] for d in drivers)
+    return {route["id"]: runs.get(route["id"], first) for route in seed_data.ROUTES
+            if route["code"] in seed_data.FLEET_ROUTE_CODES}
 
 
 async def demo_staff_ids(db: Database) -> dict[str, int]:
@@ -660,9 +691,12 @@ async def demo_staff_ids(db: Database) -> dict[str, int]:
 async def seed_data_stmts(db: Database, now: datetime | None = None) -> list[Stmt]:
     """Everything the demo starts with except people, for a database with no orders:
     customers, carriers and routes (kept if already there), 30 days of history with
-    its cases, the cases open right now, and the 20 live demo orders."""
+    its cases, the cases open right now (with the drivers' delivery attempts behind
+    them), and the 20 live demo orders."""
     now = now or datetime.now(timezone.utc)
-    rows = seed_history.build(now, await demo_staff_ids(db), {d["tracking_number"] for d in DEMO_ORDERS})
+    route_drivers = demo_route_drivers(now, await repo.drivers_with_load(db))
+    rows = seed_history.build(now, await demo_staff_ids(db), {d["tracking_number"] for d in DEMO_ORDERS},
+                              route_drivers)
     return (
         seed_history.insert_stmts(seed_history.reference_rows(), or_ignore=True)
         + seed_history.insert_stmts(rows)

@@ -101,7 +101,8 @@ export function BarList({ rows, label, max }) {
 
 /**
  * A grid of cells shaded by value (one hue, light to dark), each cell a link.
- * rows: [{ key, label, cells: [{ key, value, text, to, tip, label }] }], columns: [{ key, label }]
+ * rows: [{ key, label, cells: [{ key, value, text, to, tip, label }] }], columns: [{ key, label, short }]
+ * (`short`, optional: the column's header on a phone).
  */
 export function HeatGrid({ caption, rowHeader, columns, rows, max }) {
   const { tipProps, element } = useTooltip()
@@ -114,11 +115,21 @@ export function HeatGrid({ caption, rowHeader, columns, rows, max }) {
             <th scope="col" className="heat-corner">
               {rowHeader}
             </th>
-            {columns.map((column) => (
-              <th key={column.key} scope="col">
-                {column.label}
-              </th>
-            ))}
+            {columns.map((column) =>
+              column.short ? (
+                // On a phone the short label shows; screen readers always get the full one.
+                <th key={column.key} scope="col" data-short="">
+                  <span className="heat-col-long">{column.label}</span>
+                  <span className="heat-col-short" aria-hidden="true">
+                    {column.short}
+                  </span>
+                </th>
+              ) : (
+                <th key={column.key} scope="col">
+                  {column.label}
+                </th>
+              ),
+            )}
           </tr>
         </thead>
         <tbody>

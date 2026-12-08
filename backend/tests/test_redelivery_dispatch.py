@@ -325,3 +325,33 @@ def test_a_contract_carrier_order_is_with_the_carrier(dana, db):
     assert dispatch["state"] == "contract_carrier" and dispatch["carrier"] == carrier
     assert dispatch["position"] is None and dispatch["drivers"] is None
     assert dispatch["message"] == f"With the carrier ({carrier}); the fleet doesn't deliver it."
+
+
+# --- The seeded cases ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("tracking", ["TRK-TAGDBY", "TRK-MUKR6Y"])
+def test_a_seeded_held_order_swaps_onto_its_routes_driver(dana, db, tracking):
+    """The demo as it starts: every driver holds 3 unstarted orders on one route. A redelivery
+    scheduled on a seeded case is a redelivery (its seed has the failed delivery), so it takes
+    the slot of the least urgent order of the driver on its route, who hasn't started."""
+    order = next(o for o in repo.list_orders(db, "under-review") if o["tracking_number"] == tracking)
+    case = repo.open_case_for_order(db, order["id"])
+    route_driver = next(d for d, routes in repo.held_routes(db).items() if order["route_id"] in routes)
+    theirs = [c for c in repo.swap_candidates(db) if c["driver_id"] == route_driver]
+    assert len(theirs) == 3  # all of that driver's orders: nobody has started
+    bumped = theirs[0]  # least urgent first
+    assert all(d["assigned_count"] == 3 and not d["on_run"] for d in drivers(db).values())
+
+    response = act(dana, case["id"], case["version"], action_type="scheduled_redelivery")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    name = drivers(db)[route_driver]["name"]
+    assert body["order_dispatch"]["state"] == "assigned"
+    assert body["order_dispatch"]["driver"] == {"id": route_driver, "name": name}
+    assert body["order_dispatch"]["summary"] == (f"assigned to {name}; {bumped['tracking_number']}"
+                                                 " went back to pending to make room")
+    assert repo.active_assignment(db, order["id"])["driver_id"] == route_driver
+    assert repo.get_order(db, bumped["id"])["status"] == "pending"
+    assert repo.get_order(db, bumped["id"])["route_id"] == order["route_id"]  # one of that driver's own route
+    assert drivers(db)[route_driver]["assigned_count"] == 3 and within_limits(db)

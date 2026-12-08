@@ -4,6 +4,7 @@ import {
   carrierFromRows,
   carrierNames,
   countsText,
+  daypartShort,
   describeFilter,
   drillPath,
   filterToQuery,
@@ -217,5 +218,19 @@ describe('the timing grid', () => {
 
   it('falls back to every case for a selection it does not know', () => {
     expect(timingGrid(timing, 'nonsense', 30).max).toBe(6)
+  })
+})
+
+describe('daypartShort', () => {
+  it('abbreviates the name and puts the hours on a second line', () => {
+    expect(daypartShort('Night (0–6)')).toBe('Night\n0–6')
+    expect(daypartShort('Morning (6–12)')).toBe('Morn.\n6–12')
+    expect(daypartShort('Afternoon (12–18)')).toBe('Aft.\n12–18')
+    expect(daypartShort('Evening (18–24)')).toBe('Eve.\n18–24')
+  })
+
+  it('keeps a label it does not recognise', () => {
+    expect(daypartShort('Late (22–2)')).toBe('Late\n22–2')
+    expect(daypartShort('Whenever')).toBe('Whenever')
   })
 })

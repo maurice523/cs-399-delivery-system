@@ -15,8 +15,10 @@ Planted patterns, for the dashboard to reveal:
 Seeded orders are all finished (completed) except those behind the cases in
 seed_data.RECENT_CASES and the contract-carrier orders in seed_data.IN_TRANSIT_ORDERS.
 Those two lists have fixed tracking numbers (the sample CSV files use them); the
-history's are drawn at random. Seeded data has no assignment or delivery rows:
-what the drivers did is in shipment_events.
+history's are drawn at random. What the drivers did in the history is only in
+shipment_events. The recent cases' driver attempts also have their (ended)
+assignment and delivery rows, written as services.report_result would have, so
+an order held under review is a redelivery (repo.REDELIVERY) like a real one.
 """
 
 import json
@@ -86,6 +88,9 @@ COLUMNS = {
     "orders": ["id", "tracking_number", "customer_name", "customer_phone", "address", "city",
                "package_description", "weight_kg", "status", "created_at", "updated_at",
                "customer_id", "route_id", "state", "promised_by"],
+    "assigned_orders": ["id", "order_id", "driver_id", "assigned_at", "assigned_by", "is_active"],
+    "deliveries": ["id", "assigned_order_id", "order_id", "driver_id", "started_at", "finished_at", "outcome",
+                   "failure_reason", "reason_code"],
     "import_batches": ["id", "staff_id", "filename", "rows_ok", "rows_failed", "created_at"],
     "shipment_events": ["id", "order_id", "source", "event_type", "occurred_at", "note", "imported_batch_id"],
     "exceptions": ["id", "order_id", "type", "status", "waiting_on", "owner_id", "detected_at", "detected_by",
@@ -102,8 +107,8 @@ COLUMNS = {
 }
 REFERENCE_TABLES = ["customers", "carriers", "routes"]
 # Parents before children, so foreign keys hold.
-DATA_TABLES = ["orders", "import_batches", "shipment_events", "exceptions", "tickets", "exception_actions",
-               "customer_messages"]
+DATA_TABLES = ["orders", "assigned_orders", "deliveries", "import_batches", "shipment_events", "exceptions", "tickets",
+               "exception_actions", "customer_messages"]
 CHUNK_ROWS = 300
 
 ROUTES = {r["code"]: r for r in data.ROUTES}
@@ -119,25 +124,59 @@ def reference_rows() -> dict[str, list[dict]]:
     }
 
 
+def _table_stmts(verb: str, table: str, table_rows: list[dict], fixed: dict[str, str] | None = None) -> list[Stmt]:
+    """One INSERT ... SELECT FROM json_each(?) per CHUNK_ROWS rows. `fixed` puts an SQL
+    value in a column instead of the rows' own."""
+    cols = COLUMNS[table]
+    picks = ", ".join((fixed or {}).get(c, f"json_extract(value, '$[{i}]')") for i, c in enumerate(cols))
+    return [
+        Stmt(
+            f"{verb} INTO {table} ({', '.join(cols)}) SELECT {picks} FROM json_each(?)",
+            (json.dumps([[row.get(c) for c in cols] for row in table_rows[start : start + CHUNK_ROWS]],
+                        separators=(",", ":")),),
+        )
+        for start in range(0, len(table_rows), CHUNK_ROWS)
+    ]
+
+
+def _attempt_stmts(verb: str, rows: dict[str, list[dict]]) -> list[Stmt]:
+    """The assignments and deliveries, past the database's lifecycle rules the way a
+    driver's run gets past them: trg_deliveries_need_active_assignment takes a delivery
+    only on an active assignment, and an order has one active assignment at a time. So
+    they go in by rounds (every order's first attempt, then every second one): each
+    round's assignments active, then their deliveries, then the ended ones ended."""
+    deliveries: dict[int, list[dict]] = {}
+    for delivery in rows.get("deliveries", []):
+        deliveries.setdefault(delivery["assigned_order_id"], []).append(delivery)
+    rounds: list[list[dict]] = []
+    seen: dict[int, int] = {}
+    for assignment in sorted(rows.get("assigned_orders", []), key=lambda a: a["id"]):  # each order's in time order
+        n = seen[assignment["order_id"]] = seen.get(assignment["order_id"], -1) + 1
+        if n == len(rounds):
+            rounds.append([])
+        rounds[n].append(assignment)
+    stmts = []
+    for assignments in rounds:
+        stmts += _table_stmts(verb, "assigned_orders", assignments, {"is_active": "1"})
+        stmts += _table_stmts(verb, "deliveries", [d for a in assignments for d in deliveries.get(a["id"], [])])
+        ended = [a["id"] for a in assignments if not a["is_active"]]
+        if ended:
+            stmts.append(Stmt("UPDATE assigned_orders SET is_active = 0 WHERE id IN (SELECT value FROM json_each(?))",
+                              (json.dumps(ended),)))
+    return stmts
+
+
 def insert_stmts(rows: dict[str, list[dict]], or_ignore: bool = False) -> list[Stmt]:
     """INSERT statements for these rows: a JSON array of rows bound as one parameter
     per statement, so thousands of rows take a handful of statements on D1 too."""
     stmts = []
     verb = "INSERT OR IGNORE" if or_ignore else "INSERT"
     for table in REFERENCE_TABLES + DATA_TABLES:
-        cols = COLUMNS[table]
-        picks = ", ".join(f"json_extract(value, '$[{i}]')" for i in range(len(cols)))
-        table_rows = rows.get(table, [])
-        for start in range(0, len(table_rows), CHUNK_ROWS):
-            chunk = [[row.get(c) for c in cols] for row in table_rows[start : start + CHUNK_ROWS]]
-            stmts.append(
-                Stmt(
-                    f"{verb} INTO {table} ({', '.join(cols)}) SELECT {picks} FROM json_each(?)",
-                    (json.dumps(chunk, separators=(",", ":")),),
-                )
-            )
+        if table == "assigned_orders":
+            stmts += _attempt_stmts(verb, rows)
+        elif table != "deliveries":  # with their assignments
+            stmts += _table_stmts(verb, table, rows.get(table, []))
     return stmts
-
 
 
 def seeded_update(case_type: str, customer: dict, tracking: str, owner_name: str | None, actions: list,
@@ -161,9 +200,11 @@ def seeded_update(case_type: str, customer: dict, tracking: str, owner_name: str
     return messages.compose(case, at)["body"]
 
 class _Builder:
-    def __init__(self, now: datetime, staff_ids: dict[str, int], taken_tracking: set[str]):
+    def __init__(self, now: datetime, staff_ids: dict[str, int], taken_tracking: set[str],
+                 route_drivers: dict[int, int]):
         self.now = now
         self.staff = staff_ids
+        self.route_drivers = route_drivers
         self.rng = random.Random(RANDOM_SEED)
         self.rows: dict[str, list[dict]] = {t: [] for t in DATA_TABLES}
         self.taken = set(taken_tracking) | set(data.FIXED_TRACKING)
@@ -520,11 +561,13 @@ class _Builder:
         order = self.add_order(route, spec["city"], customer, spec["package"], created,
                                self.now + timedelta(hours=spec["promised_h"]), spec["order_status"], spec["tracking"])
         driver_scored = data.driver_note(spec["driver_note"]) if spec.get("driver_note") else None
+        reason = REASON_FOR_TYPE.get(spec["type"])
         for source, event_type, hours, note in spec["events"]:
-            if event_type == "not_delivered" and driver_scored:
-                note = driver_scored["text"]
+            if event_type == "not_delivered":
+                note = driver_scored["text"] if driver_scored else REASON_LABELS[reason]
             self.event(order["id"], source, event_type, ago(hours), note)
         order["updated_at"] = self.last_event[order["id"]]
+        self.driver_attempts(order, spec, created, reason, driver_scored)
         tickets = [(data.ticket_text(fragment), ago(hours), staff) for fragment, hours, staff in spec.get("tickets", [])]
         actions = [(ago(h), staff, kind, note, status) for h, staff, kind, note, status in spec.get("actions", [])]
         messages = [(ago(h), staff) for h, staff in spec.get("messages", [])]
@@ -532,6 +575,37 @@ class _Builder:
         self.add_case(order, spec["type"], spec["detected_by"], ago(spec["detected_h"]), driver_scored, tickets,
                       actions, spec["status"], spec.get("owner"), spec.get("waiting_on"), spec.get("outcome"),
                       resolved, messages)
+
+    def driver_attempts(self, order: dict, spec: dict, created: datetime, reason: str | None,
+                        driver_scored: dict | None) -> None:
+        """The assignment and delivery rows behind a recent case's driver_app events, as
+        services.report_result writes them: each out_for_delivery starts a delivery, and
+        the next delivered or not_delivered finishes it (a failed one with the reason for
+        the case's type and the driver's words) and ends its assignment. The driver is
+        the one who runs the order's route (route_drivers); none, and there are no rows."""
+        driver_id = self.route_drivers.get(order["route_id"])
+        if driver_id is None:
+            return
+        free_from = created  # an order is assigned after it arrives, or after its last attempt
+        attempt = None
+        for source, event_type, hours, _ in spec["events"]:
+            if source != "driver_app":
+                continue
+            at = self.now - timedelta(hours=hours)
+            if event_type == "out_for_delivery":
+                assigned = min(max(free_from + timedelta(minutes=10), at - timedelta(hours=1)), at)
+                assignment = self.add("assigned_orders", order_id=order["id"], driver_id=driver_id,
+                                      assigned_at=to_iso(assigned), assigned_by="auto", is_active=0)
+                attempt = self.add("deliveries", assigned_order_id=assignment["id"], order_id=order["id"],
+                                   driver_id=driver_id, started_at=to_iso(at), finished_at=None, outcome=None,
+                                   failure_reason=None, reason_code=None)
+            elif event_type in ("delivered", "not_delivered") and attempt is not None:
+                failed = event_type == "not_delivered"
+                attempt.update(finished_at=to_iso(at), outcome="failed" if failed else "success",
+                               failure_reason=driver_scored["text"] if failed and driver_scored else None,
+                               reason_code=reason if failed else None)
+                free_from, attempt = at, None
+        assert attempt is None, f"{spec['tracking']}: a delivery is left open"
 
     def in_transit(self) -> None:
         """Contract-carrier orders on their way with nothing wrong yet (pending, no case)."""
@@ -569,13 +643,17 @@ class _Builder:
 ROUTES_BY_ID = {r["id"]: r for r in data.ROUTES}
 
 
-def build(now: datetime, staff_ids: dict[str, int], taken_tracking: set[str] = frozenset()) -> dict[str, list[dict]]:
+def build(now: datetime, staff_ids: dict[str, int], taken_tracking: set[str] = frozenset(),
+          route_drivers: dict[int, int] | None = None) -> dict[str, list[dict]]:
     """Every seeded row except people and the 20 live demo orders.
 
-    staff_ids maps the keys in seed_data.STAFF to database ids. Order ids start
-    at 1, so this goes into a database with no orders.
+    staff_ids maps the keys in seed_data.STAFF to database ids. route_drivers maps
+    each fleet route's id to the driver who runs it (services.demo_route_drivers);
+    without it the recent cases have no assignment or delivery rows. Ids start at
+    1, so this goes into a database with no orders.
     """
-    builder = _Builder(now.astimezone(timezone.utc).replace(microsecond=0), staff_ids, taken_tracking)
+    builder = _Builder(now.astimezone(timezone.utc).replace(microsecond=0), staff_ids, taken_tracking,
+                       route_drivers or {})
     builder.history()
     builder.recent()
     builder.in_transit()

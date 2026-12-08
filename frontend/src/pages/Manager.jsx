@@ -18,6 +18,13 @@ function isRedelivery(order) {
   return order.status === 'pending' && order.last_outcome === 'failed'
 }
 
+// "Not delivered by Ana at 3:15 PM.", leaving out whichever of the driver and the time is missing.
+function notDeliveredText(order) {
+  const who = order.last_attempt_driver_name ? ` by ${order.last_attempt_driver_name}` : ''
+  const when = order.last_attempt_at ? ` at ${formatWhen(order.last_attempt_at)}` : ''
+  return `Not delivered${who}${when}.`
+}
+
 function Row({ order, note, tag, children }) {
   return (
     <li className="row" data-status={order.status}>
@@ -203,7 +210,7 @@ export default function Manager() {
                   tag={isRedelivery(o) ? 'Redelivery' : null}
                   note={
                     isRedelivery(o)
-                      ? `Not delivered by ${o.last_attempt_driver_name} at ${formatWhen(o.last_attempt_at)}. Redeliveries go to the next free driver before other pending orders.`
+                      ? `${notDeliveredText(o)} Redeliveries go to the next free driver before other pending orders.`
                       : null
                   }
                 >
@@ -232,7 +239,7 @@ export default function Manager() {
                 <Row
                   key={o.id}
                   order={o}
-                  note={`Not delivered by ${o.last_attempt_driver_name} at ${formatWhen(o.last_attempt_at)}. ${
+                  note={`${notDeliveredText(o)} ${
                     o.last_failure_reason ? `Reason: ${o.last_failure_reason}` : 'No reason given.'
                   }`}
                 >

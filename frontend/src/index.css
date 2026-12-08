@@ -135,6 +135,7 @@ a { color: var(--assigned); text-underline-offset: 0.15em; }
 .topnav { display: flex; gap: 0.25rem; }
 .topnav a {
   color: var(--ink-soft); text-decoration: none; font-weight: 600; padding: 0.4rem 0.9rem; border-radius: 999px;
+  white-space: nowrap;
 }
 .topnav a:hover { color: var(--ink); background: var(--soft-fill); }
 .topnav a[aria-current='page'] { color: var(--on-brand); background: var(--brand); }
@@ -227,12 +228,12 @@ label { font-weight: 600; }
 .row + .row { border-top: 1px solid var(--line); }
 .row-id, .row-where, .row-what { display: grid; min-width: 0; }
 .row-where span, .row-what span { overflow-wrap: anywhere; }
-.row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; }
-.row-note { grid-column: 1 / -1; font-size: 0.92rem; color: var(--ink-soft); }
+.row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; min-width: 0; }
+.row-note { grid-column: 1 / -1; min-width: 0; font-size: 0.92rem; color: var(--ink-soft); overflow-wrap: anywhere; }
 .row-tag { justify-self: start; margin-top: 0.2rem; }
 .row-tag .tag { font-size: 0.8rem; }
 @media (max-width: 52rem) {
-  .row { grid-template-columns: 1fr; }
+  .row { grid-template-columns: minmax(0, 1fr); }
   .row-actions { justify-content: flex-start; }
 }
 
@@ -245,6 +246,8 @@ label { font-weight: 600; }
   border-left: 5px solid var(--status);
   border-radius: var(--r-panel); padding: 0.95rem 1.05rem; display: grid; gap: 0.2rem;
 }
+/* A long unbroken name or address wraps inside the card instead of pushing the page sideways. */
+.stop > * { min-width: 0; overflow-wrap: anywhere; }
 .stop-head { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
 .stop-name { font-weight: 700; font-size: 1.1rem; }
 .stop-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; margin-top: 0.6rem; }
@@ -284,6 +287,7 @@ label { font-weight: 600; }
   padding: 0.65rem 0.95rem; border-left: 5px solid var(--status);
   border-radius: var(--radius);
 }
+.history li > div { min-width: 0; overflow-wrap: anywhere; }
 
 /* --- Login --- */
 .login {
@@ -723,19 +727,66 @@ a.heat-cell:hover { box-shadow: inset 0 0 0 2px var(--ink); }
 .import-code { font-weight: 600; white-space: nowrap; }
 .import-errors td:first-child { width: 3.5rem; }
 .import-errors th { white-space: nowrap; }
-.import-history tbody th { font-weight: 500; }
+.import-history tbody th { font-weight: 500; min-width: 10rem; }
 .import-history tr[aria-current='true'] { background: var(--assigned-tint); }
 .import-history td[data-bad='true'] { color: var(--under-review); font-weight: 600; }
-.import-file-link { font-weight: 600; overflow-wrap: anywhere; }
+/* break-word, not anywhere: a name breaks at its hyphens, and only a too-long piece mid-word,
+   so the File column doesn't shrink to one letter per line. */
+.import-file-link { font-weight: 600; overflow-wrap: break-word; }
 .nowrap { white-space: nowrap; }
 
-/* The manager's five links in the top bar on a phone: let them scroll sideways instead of squashing. */
+/* Heat grid headers: the full label, or on a phone the short one (see below). */
+.heat-col-short { display: none; }
+
+/* --- Phones --- */
 @media (max-width: 40rem) {
+  /* The top bar: brand, name and Sign out on the first row; the links wrap onto rows below,
+     every one in sight (the manager has five), each a whole pill. */
   .topbar { border-radius: var(--r-panel); }
-  .topbar-inner { flex-wrap: wrap; padding: 0.4rem 0.6rem 0.4rem 0.9rem; }
-  .topnav { order: 3; width: 100%; overflow-x: auto; }
+  .topbar-inner { flex-wrap: wrap; row-gap: 0.35rem; padding: 0.4rem 0.6rem 0.5rem 0.9rem; }
+  .topnav { order: 3; width: 100%; flex-wrap: wrap; }
+  .topnav a { display: inline-flex; align-items: center; min-height: 2.5rem; padding: 0.3rem 0.85rem; }
+  .btn-onink { min-height: 2.5rem; }
   .page { padding-left: 0.75rem; padding-right: 0.75rem; }
+
+  /* Queue views: separate pills that wrap cleanly, instead of one pill broken over two rows. */
+  .views ul {
+    display: flex; padding: 0; gap: 0.4rem; border-radius: 0;
+    background: none; -webkit-backdrop-filter: none; backdrop-filter: none; border: 0; box-shadow: none;
+  }
+  .view-tab {
+    min-height: 2.5rem; background: var(--glass-solid);
+    border: 1px solid var(--glass-border); box-shadow: var(--glass-edge), var(--glass-shadow);
+  }
+  .view-tab[aria-current='page'] { border-color: var(--brand); }
+
+  /* Tap targets: at least 40px tall. */
+  .segment, .segmented-sub .segment, .viz-head .btn-small { min-height: 2.5rem; }
+  .viz-head .btn-small { white-space: nowrap; }
+
+  /* Heat grids fit the card: a fixed row-label column, the rest shared, short headers. */
+  .heat { width: 100%; table-layout: fixed; }
+  .heat thead th:first-child { width: 5.5rem; }
+  .heat th { white-space: normal; overflow-wrap: anywhere; padding: 0.2rem 0.3rem; }
+  .heat thead th { font-size: 0.75rem; line-height: 1.25; vertical-align: bottom; }
+  .heat td { min-width: 0; }
+  .heat-cell { padding: 0 0.2rem; }
+  .heat th[data-short] .heat-col-long {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
+  .heat-col-short { display: block; white-space: pre-line; }
+
+  /* A table that still scrolls sideways shows a shadow on the edge that has more. */
+  .viz-table-wrap {
+    background:
+      linear-gradient(to right, var(--surface) 30%, transparent) left / 1.5rem 100% no-repeat local,
+      linear-gradient(to left, var(--surface) 30%, transparent) right / 1.5rem 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%, var(--scroll-shadow), transparent) left / 0.75rem 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, var(--scroll-shadow), transparent) right / 0.75rem 100% no-repeat scroll;
+  }
 }
+:root { --scroll-shadow: light-dark(rgba(36, 43, 39, 0.3), rgba(166, 220, 194, 0.35)); }
 
 /* One quiet entrance: panels rise in, a few tens of milliseconds apart. Only on first paint. */
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }

@@ -229,6 +229,15 @@ export function timingGrid(timing, selection, days) {
   return { rows, max, hasRate: single }
 }
 
+const DAYPART_ABBREVIATIONS = { Night: 'Night', Morning: 'Morn.', Afternoon: 'Aft.', Evening: 'Eve.' }
+
+// A time-of-day column's header on a phone, on two lines: "Afternoon (12–18)" -> "Aft.\n12–18".
+export function daypartShort(label) {
+  const match = /^(\S+)\s*\((.+)\)$/.exec(label ?? '')
+  if (!match) return label
+  return `${DAYPART_ABBREVIATIONS[match[1]] ?? match[1]}\n${match[2]}`
+}
+
 // carrier id -> name, from everything in the summary that names a carrier.
 export function carrierNames(summary) {
   const names = {}

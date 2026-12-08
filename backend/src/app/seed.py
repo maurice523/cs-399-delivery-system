@@ -35,6 +35,8 @@ MAX_ORDERS_PER_DRIVER = 3
 
 # Reference rows a migration inserts itself (on D1 too), so the seed SQL leaves them out.
 MIGRATION_ROWS = ('INSERT INTO "route_cities"',)
+# Rows the seed SQL writes in its own order (attempt_lines) instead of iterdump's.
+ATTEMPT_ROWS = ('INSERT INTO "assigned_orders"', 'INSERT INTO "deliveries"')
 
 VEHICLES = ["Ford Transit", "Mercedes Sprinter", "Ram ProMaster", "Nissan NV200", "Chevy Express"]
 
@@ -101,6 +103,30 @@ async def reset(db: Database, password: str) -> None:
     await seed(db, password)
 
 
+def _insert_lines(conn: sqlite3.Connection, table: str, where: str, params: tuple, fixed: dict[str, str]) -> list[str]:
+    """INSERT lines for the rows of `table` that match `where`, like iterdump's; `fixed`
+    puts an SQL value in a column instead of the row's own."""
+    cols = [row[1] for row in conn.execute(f'PRAGMA table_info("{table}")')]
+    values = " || ',' || ".join(fixed.get(c, f'quote("{c}")') for c in cols)
+    sql = f"""SELECT 'INSERT INTO "{table}" VALUES(' || {values} || ');' FROM "{table}" WHERE {where} ORDER BY id"""
+    return [row[0] for row in conn.execute(sql, params)]
+
+
+def attempt_lines(conn: sqlite3.Connection) -> list[str]:
+    """assigned_orders and deliveries as D1 will take them, the way a driver's run gets
+    past the lifecycle rules: each assignment goes in active, then its deliveries
+    (trg_deliveries_need_active_assignment takes them only on an active assignment),
+    then it is ended if it had ended. An order's assignments are in id order, so it
+    never has two active at once."""
+    lines = []
+    for assignment_id, active in conn.execute("SELECT id, is_active FROM assigned_orders ORDER BY id").fetchall():
+        lines += _insert_lines(conn, "assigned_orders", "id = ?", (assignment_id,), {"is_active": "1"})
+        lines += _insert_lines(conn, "deliveries", "assigned_order_id = ?", (assignment_id,), {})
+        if not active:
+            lines.append(f'UPDATE "assigned_orders" SET is_active = 0 WHERE id = {assignment_id};')
+    return lines
+
+
 async def write_sql(path: str, manager_email: str, driver_emails: list[str], password: str | None) -> None:
     """Seed a throwaway SQLite file, then save its rows as INSERT statements for D1."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -110,13 +136,17 @@ async def write_sql(path: str, manager_email: str, driver_emails: list[str], pas
         with closing(sqlite3.connect(db.path)) as conn:
             lines = [line for line in conn.iterdump()
                      if line.startswith("INSERT INTO") and "d1_migrations" not in line
-                     and not line.startswith(MIGRATION_ROWS)]
+                     and not line.startswith(MIGRATION_ROWS + ATTEMPT_ROWS)]
+            attempts = attempt_lines(conn)
     # Parents before children, so foreign keys hold while the rows go in.
     table_order = [
-        "staff", "drivers", "customers", "carriers", "routes", "orders", "assigned_orders", "deliveries",
+        "staff", "drivers", "customers", "carriers", "routes", "orders",
         "import_batches", "shipment_events", "exceptions", "tickets", "exception_actions", "customer_messages",
     ]
-    lines.sort(key=lambda line: next((i for i, t in enumerate(table_order) if line.startswith(f'INSERT INTO "{t}"')), 99))
+    rank = lambda line: next((i for i, t in enumerate(table_order) if line.startswith(f'INSERT INTO "{t}"')), 99)  # noqa: E731
+    lines.sort(key=rank)
+    after_orders = sum(1 for line in lines if rank(line) <= table_order.index("orders"))
+    lines[after_orders:after_orders] = attempts
     Path(path).write_text("\n".join(lines) + "\n")
     print(f"Wrote {len(lines)} rows to {path}")
 

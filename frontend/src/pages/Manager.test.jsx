@@ -65,4 +65,20 @@ describe('Orders board', () => {
       /^Not delivered by Driver 1 at .+\. Redeliveries go to the next free driver before other pending orders\.$/,
     )
   })
+
+  it('says only "Not delivered." when the attempt has no driver or time', async () => {
+    const orders = [
+      order(1, { status: 'under-review' }),
+      order(2, { status: 'under-review', last_attempt_driver_name: 'Driver 2', last_failure_reason: 'Gate locked' }),
+    ]
+    const server = fakeServer(USERS.jamal, async (method, path) => {
+      if (path === '/api/orders') return reply(orders)
+      if (path === '/api/drivers') return reply(DRIVERS)
+      return undefined
+    })
+    const view = await mountApp('/orders', server)
+    const notes = view.qa('.rows .row .row-note').map((n) => n.textContent)
+    expect(notes).toEqual(['Not delivered. No reason given.', 'Not delivered by Driver 2. Reason: Gate locked'])
+    expect(notes.join(' ')).not.toMatch(/null|undefined| at \./)
+  })
 })

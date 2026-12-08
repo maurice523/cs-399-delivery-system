@@ -257,6 +257,15 @@ describe('Dashboard', () => {
     expect(monday.querySelector('a')).toBeNull()
   })
 
+  it('gives the weekday grid short time-of-day headers for a phone, hidden from screen readers', async () => {
+    const view = await mountApp('/dashboard', analyticsServer(USERS.jamal))
+    const timing = view.q('#timing-title').closest('section')
+    const headers = [...timing.querySelectorAll('.heat thead th[data-short]')]
+    expect(headers.map((th) => th.querySelector('.heat-col-long').textContent)).toEqual(['Morning (6–12)', 'Afternoon (12–18)'])
+    expect(headers.map((th) => th.querySelector('.heat-col-short').textContent)).toEqual(['Morn.\n6–12', 'Aft.\n12–18'])
+    expect(headers.every((th) => th.querySelector('.heat-col-short').getAttribute('aria-hidden') === 'true')).toBe(true)
+  })
+
   it('is for the manager only', async () => {
     const view = await mountApp('/dashboard', analyticsServer(USERS.dana))
     expect(view.text('h1')).toBe('Exception queue')

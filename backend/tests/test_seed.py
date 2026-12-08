@@ -1,3 +1,4 @@
+import sqlite3
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
@@ -5,6 +6,7 @@ import pytest
 
 from app import seed_data, seed_history
 from app.auth.local import verify_password
+from app.exceptions.constants import DRIVER_REASONS
 from tests.conftest import TEST_PASSWORD
 from tests.helpers import DEMO_TRACKING, live_counts, live_orders
 from tests.sync import repo, seed_module, sync_db
@@ -151,6 +153,69 @@ def test_nothing_is_in_the_future(db):
                           ("tickets", "created_at"), ("customer_messages", "created_at"),
                           ("import_batches", "created_at"), ("exceptions", "resolved_at")]:
         assert count(db, f"SELECT 1 FROM {table} WHERE {column} > ?", (now,)) == 0, table
+
+
+# --- The failed deliveries behind the orders held under review ----------------------------
+
+
+def test_each_held_order_has_a_failed_delivery_as_a_driver_reported_it(db):
+    """As services.report_result writes it: an ended assignment, a failed delivery with the
+    reason for the case's type and the driver's words, finished when the case opened, and
+    the not_delivered event at that moment. The driver runs the order's route today."""
+    held = repo.list_orders(db, "under-review")
+    assert len(held) == 6
+    runs = repo.held_routes(db)
+    reasons = {case_type: reason for reason, case_type in DRIVER_REASONS.items()}
+    for order in held:
+        case = repo.open_case_for_order(db, order["id"])
+        attempts = sync_db(db).all(
+            "SELECT d.*, a.assigned_at, a.is_active, a.driver_id AS assignment_driver FROM deliveries d"
+            " JOIN assigned_orders a ON a.id = d.assigned_order_id WHERE d.order_id = ?", (order["id"],))
+        assert len(attempts) == 1, order["tracking_number"]
+        attempt = attempts[0]
+        assert attempt["outcome"] == "failed" and attempt["is_active"] == 0
+        assert attempt["reason_code"] == reasons[case["type"]]
+        assert attempt["failure_reason"] == case["driver_text"] and attempt["failure_reason"]
+        assert order["created_at"] < attempt["assigned_at"] <= attempt["started_at"] < attempt["finished_at"]
+        assert attempt["finished_at"] == case["detected_at"]
+        assert attempt["driver_id"] == attempt["assignment_driver"]
+        assert order["route_id"] in runs[attempt["driver_id"]]
+        failed = [e for e in repo.order_events(db, order["id"]) if e["event_type"] == "not_delivered"]
+        assert [(e["occurred_at"], e["note"]) for e in failed] == [(attempt["finished_at"], attempt["failure_reason"])]
+        assert repo.active_assignment(db, order["id"]) is None
+    # Ended assignments are no driver's load, and nobody is on a run.
+    assert [(d["assigned_count"], d["out_count"], d["on_run"]) for d in repo.drivers_with_load(db)] == [(3, 0, 0)] * 4
+    assert count(db, "SELECT id FROM deliveries WHERE finished_at IS NULL") == 0
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert count(db, "SELECT id FROM deliveries WHERE finished_at > ?", (now,)) == 0
+
+
+def test_the_board_names_the_driver_and_time_of_each_held_orders_attempt(db, make_client):
+    client = make_client(db)
+    assert client.post("/api/auth/login", json={"email": "jamal@demo.test", "password": TEST_PASSWORD}).status_code == 200
+    held = [o for o in client.get("/api/orders").json() if o["status"] == "under-review"]
+    assert len(held) == 6
+    names = {d["name"] for d in repo.drivers_with_load(db)}
+    for order in held:
+        assert order["last_outcome"] == "failed"
+        assert order["last_attempt_driver_name"] in names and order["last_attempt_at"]
+        assert order["last_failure_reason"]
+
+
+def test_the_seed_sql_loads_into_a_fresh_database(tmp_path):
+    """The D1 export: the attempts' rows get past the lifecycle triggers in a migrated database."""
+    from app.db import Database
+
+    seed_module.write_sql(str(tmp_path / "seed.sql"), "jamal@demo.test", [f"driver{n}@demo.test" for n in range(1, 5)], None)
+    fresh = Database(tmp_path / "fresh.db")
+    fresh.migrate()
+    with sqlite3.connect(fresh.path) as conn:
+        conn.executescript((tmp_path / "seed.sql").read_text())
+    assert live_counts(fresh) == {"assigned": 12, "pending": 8}
+    assert len(repo.list_orders(fresh, "under-review")) == 6
+    assert count(fresh, "SELECT id FROM deliveries WHERE outcome = 'failed'") >= 6
+    assert count(fresh, "SELECT id FROM assigned_orders WHERE is_active = 1") == 12
+    assert [d["assigned_count"] for d in repo.drivers_with_load(fresh)] == [3, 3, 3, 3]
 
 
 # --- The planted patterns, whatever day the seed runs ------------------------------------

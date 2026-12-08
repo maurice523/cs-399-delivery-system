@@ -16,7 +16,16 @@ import { homePath, STAFF_ROLES, TICKET_ROLES } from './roles.js'
 // The voice lab only exists in development: in a production build this is null and the page's code is left out.
 const VoiceLab = import.meta.env.DEV ? lazy(() => import('./pages/VoiceLab.jsx')) : null
 
+// While the session is being checked; if the server can't be reached, says so (auth.jsx keeps asking).
 function Loading() {
+  const { unreachable } = useAuth()
+  if (unreachable) {
+    return (
+      <p className="page-note" role="status" data-unreachable>
+        Can&apos;t reach the server, retrying…
+      </p>
+    )
+  }
   return <p className="page-note">Loading…</p>
 }
 

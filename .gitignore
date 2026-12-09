@@ -39,4 +39,8 @@ backend/seed.sql
 
 # Project docs (kept local, not tracked)
 /docs/
+
+# Class poster and demo video (kept local, not tracked)
+/poster/
+/presentation/
 .claude/worktrees/

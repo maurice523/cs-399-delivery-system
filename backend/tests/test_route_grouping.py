@@ -205,7 +205,8 @@ def test_the_store_lists_every_served_city_by_state(store, monkeypatch):
     cities = store.get("/api/intake/cities").json()
     assert {(c["city"], c["route_code"]) for c in cities} == ALL_CITIES
     assert [c["state"] for c in cities] == sorted(c["state"] for c in cities)
-    assert {"city": "Allentown", "state": "PA", "route_code": "PA-3"} in cities
+    assert {"city": "Allentown", "state": "PA", "route_code": "PA-3", "carrier_kind": "contract"} in cities
+    assert {"city": "Newark", "state": "NJ", "route_code": "NJ-7", "carrier_kind": "company"} in cities
     monkeypatch.setattr(settings, "intake_api_key", "s3cret")
     assert store.get("/api/intake/cities").status_code == 401
     assert store.get("/api/intake/cities", headers={"x-intake-key": "s3cret"}).status_code == 200

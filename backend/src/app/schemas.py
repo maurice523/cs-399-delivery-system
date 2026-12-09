@@ -93,18 +93,18 @@ class IntakeOut(BaseModel):
 
 
 class IntakeCityOut(BaseModel):
-    """A city we deliver to, for the store's city picker."""
+    """A city we deliver to, for the store's city picker. The store offers only "company" cities."""
 
     city: str
     state: str  # e.g. "NJ"
     route_code: str
+    carrier_kind: Literal["company", "contract"]
 
 
 class ServedCityOut(IntakeCityOut):
     """A city we deliver to, for staff: with who carries it."""
 
     carrier_name: str
-    carrier_kind: Literal["company", "contract"]
 
 
 class IntakeCustomerOut(BaseModel):

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { citiesByState, stateName } from './cities.js'
+import { citiesByState, fleetCities, stateName } from './cities.js'
 import { checkCustomDeadline, deadlinePresets, latestDeadline, showEastern, toLocalInput } from './deadlines.js'
 
 // Stands in for an online shop. It does one thing: send a new order to Routewise.
@@ -234,7 +234,7 @@ export default function App() {
       .catch(() => live && setCustomersError(true))
     fetch(`${BASE}/api/intake/cities`, { headers: KEY_HEADER })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((list) => live && setCities(list))
+      .then((list) => live && setCities(fleetCities(list)))
       .catch(() => live && setCitiesError(true))
     return () => {
       live = false
